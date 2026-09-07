@@ -66,7 +66,7 @@ router.put('/hr', auth, requireHR, async (req, res) => {
     for (const [key, value] of Object.entries(updates)) {
       await db.runAsync(
         `INSERT INTO company_settings (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+         ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value`,
         [key, String(value)]
       )
     }
@@ -114,8 +114,9 @@ router.post('/hr/leave-types', auth, requireHR, async (req, res) => {
     )
     for (const emp of employees) {
       await db.runAsync(
-        `INSERT OR IGNORE INTO leave_balances (user_id, leave_type_id, year, allocated, used, remaining)
-         VALUES (?, ?, ?, ?, 0, ?)`,
+        `INSERT INTO leave_balances (user_id, leave_type_id, year, allocated, used, remaining)
+         VALUES (?, ?, ?, ?, 0, ?)
+         ON CONFLICT(user_id, leave_type_id, year) DO NOTHING`,
         [emp.id, result.id, year, max_per_year || 12, max_per_year || 12]
       )
     }
@@ -211,7 +212,7 @@ router.put('/hr/departments', auth, requireHR, async (req, res) => {
 
     await db.runAsync(
       `INSERT INTO company_settings (key, value) VALUES ('custom_departments', ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+       ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value`,
       [departments.filter(Boolean).join(',')]
     )
     res.json({ message: 'Departments saved' })
@@ -257,7 +258,7 @@ router.put('/hr/designations', auth, requireHR, async (req, res) => {
 
     await db.runAsync(
       `INSERT INTO company_settings (key, value) VALUES ('custom_designations', ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+       ON CONFLICT(key) DO UPDATE SET value = EXCLUDED.value`,
       [designations.filter(Boolean).join(',')]
     )
     res.json({ message: 'Designations saved' })
@@ -408,11 +409,11 @@ router.put('/employee/notifications', auth, async (req, res) => {
           payslip_available, verification_reminders, notification_sound)
        VALUES (?,?,?,?,?,?)
        ON CONFLICT(user_id) DO UPDATE SET
-         leave_status_updates      = excluded.leave_status_updates,
-         permission_status_updates = excluded.permission_status_updates,
-         payslip_available         = excluded.payslip_available,
-         verification_reminders    = excluded.verification_reminders,
-         notification_sound        = excluded.notification_sound`,
+         leave_status_updates      = EXCLUDED.leave_status_updates,
+         permission_status_updates = EXCLUDED.permission_status_updates,
+         payslip_available         = EXCLUDED.payslip_available,
+         verification_reminders    = EXCLUDED.verification_reminders,
+         notification_sound        = EXCLUDED.notification_sound`,
       [req.user.id,
        leave_status_updates ? 1 : 0,
        permission_status_updates ? 1 : 0,

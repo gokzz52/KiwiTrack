@@ -1,33 +1,39 @@
-const router = require('express').Router()
-const multer = require('multer')
-const path   = require('path')
-const fs     = require('fs')
-const db     = require('../db/database')
+const router     = require('express').Router()
+const multer     = require('multer')
+const cloudinary = require('cloudinary').v2
+const { CloudinaryStorage } = require('multer-storage-cloudinary')
+const db         = require('../db/database')
 const { auth, requireHR } = require('../middleware/auth')
 
-// Multer config — only PDFs, per-employee folder
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const dir = path.join(__dirname, '../uploads/payslips', String(req.params.userId || req.body.user_id || 'temp'))
-    fs.mkdirSync(dir, { recursive: true })
-    cb(null, dir)
-  },
-  filename: (req, file, cb) => {
-    const { month, year } = req.body
-    cb(null, `payslip-${year}-${String(month).padStart(2,'0')}.pdf`)
-  }
+// ── Cloudinary config ─────────────────────────────────────────────────────────
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key:    process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+})
+
+// ── Multer + Cloudinary storage ───────────────────────────────────────────────
+const storage = new CloudinaryStorage({
+  cloudinary,
+  params: (req) => ({
+    folder:        `kiwitrack/payslips/${req.params.userId}`,
+    resource_type: 'raw',          // PDFs are raw (not image)
+    format:        'pdf',
+    public_id:     `payslip-${req.body.year}-${String(req.body.month).padStart(2, '0')}`,
+    overwrite:     true,
+  }),
 })
 
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
   fileFilter: (req, file, cb) => {
     if (file.mimetype === 'application/pdf') cb(null, true)
     else cb(new Error('Only PDF files allowed'))
-  }
+  },
 })
 
-// POST /api/payslip/upload/:userId — HR uploads for an employee
+// POST /api/payslip/upload/:userId — HR uploads payslip for an employee
 router.post('/upload/:userId', auth, requireHR, upload.single('payslip'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ message: 'PDF file required' })
@@ -35,34 +41,37 @@ router.post('/upload/:userId', auth, requireHR, upload.single('payslip'), async 
     const { month, year, net_pay } = req.body
     if (!month || !year) return res.status(400).json({ message: 'Month and year required' })
 
-    const employee = await db.getAsync('SELECT id,name FROM users WHERE id = ?', [req.params.userId])
+    const employee = await db.getAsync('SELECT id, name FROM users WHERE id = ?', [req.params.userId])
     if (!employee) return res.status(404).json({ message: 'Employee not found' })
 
-    const relativePath = path.join('payslips', req.params.userId, req.file.filename)
+    // Cloudinary returns the secure URL in req.file.path
+    const fileUrl = req.file.path
 
     await db.runAsync(
       `INSERT INTO payslips (user_id, month, year, file_path, net_pay, uploaded_by)
        VALUES (?,?,?,?,?,?)
        ON CONFLICT(user_id,month,year) DO UPDATE SET
-         file_path=excluded.file_path, net_pay=excluded.net_pay,
-         generated_at=datetime('now'), uploaded_by=excluded.uploaded_by`,
-      [req.params.userId, month, year, relativePath, net_pay || null, req.user.id]
+         file_path   = EXCLUDED.file_path,
+         net_pay     = EXCLUDED.net_pay,
+         generated_at = NOW(),
+         uploaded_by = EXCLUDED.uploaded_by`,
+      [req.params.userId, month, year, fileUrl, net_pay || null, req.user.id]
     )
 
     await db.runAsync(
-      `INSERT INTO audit_logs (actor_id,actor_name,action,target_table,details)
+      `INSERT INTO audit_logs (actor_id, actor_name, action, target_table, details)
        VALUES (?,?,?,?,?)`,
       [req.user.id, req.user.name, 'UPLOADED_PAYSLIP', 'payslips',
        `Uploaded ${month}/${year} payslip for ${employee.name}`]
     )
 
-    res.json({ message: 'Payslip uploaded successfully' })
+    res.json({ message: 'Payslip uploaded successfully', url: fileUrl })
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
 })
 
-// GET /api/payslip/my — employee's own payslips list
+// GET /api/payslip/my — employee's own payslip list
 router.get('/my', auth, async (req, res) => {
   try {
     const rows = await db.allAsync(
@@ -76,21 +85,18 @@ router.get('/my', auth, async (req, res) => {
   }
 })
 
-// GET /api/payslip/download/:id — download own payslip
+// GET /api/payslip/download/:id — redirect to Cloudinary URL
 router.get('/download/:id', auth, async (req, res) => {
   try {
     const slip = await db.getAsync('SELECT * FROM payslips WHERE id = ?', [req.params.id])
     if (!slip) return res.status(404).json({ message: 'Payslip not found' })
 
-    // Employees can only download their own; HR can download any
+    // Employees can only access their own; HR can access any
     if (req.user.role === 'employee' && slip.user_id !== req.user.id)
       return res.status(403).json({ message: 'Access denied' })
 
-    const filePath = path.join(__dirname, '../uploads', slip.file_path)
-    if (!fs.existsSync(filePath))
-      return res.status(404).json({ message: 'File not found on server' })
-
-    res.download(filePath, `payslip-${slip.year}-${String(slip.month).padStart(2,'0')}.pdf`)
+    // file_path is now a Cloudinary URL — redirect to it
+    res.redirect(slip.file_path)
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
@@ -100,7 +106,7 @@ router.get('/download/:id', auth, async (req, res) => {
 router.get('/employee/:userId', auth, requireHR, async (req, res) => {
   try {
     const rows = await db.allAsync(
-      `SELECT p.*, u.name as employee_name FROM payslips p
+      `SELECT p.*, u.name AS employee_name FROM payslips p
        JOIN users u ON u.id = p.user_id
        WHERE p.user_id = ? ORDER BY p.year DESC, p.month DESC`,
       [req.params.userId]

@@ -1,27 +1,55 @@
-const sqlite3 = require('sqlite3').verbose()
-const path    = require('path')
+const { Pool } = require('pg')
 
-const DB_PATH = path.join(__dirname, 'attendance.db')
-
-const db = new sqlite3.Database(DB_PATH, (err) => {
-  if (err) { console.error('DB connection error:', err.message) }
-  else      { console.log('✓ Connected to SQLite database') }
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
 })
 
-db.run('PRAGMA foreign_keys = ON')
-db.run('PRAGMA journal_mode = WAL')
+pool.connect((err, client, release) => {
+  if (err) { console.error('✗ PostgreSQL connection error:', err.message) }
+  else      { console.log('✓ Connected to PostgreSQL (Supabase)'); release() }
+})
 
-// Promisify helpers
-db.getAsync = (sql, params = []) =>
-  new Promise((resolve, reject) =>
-    db.get(sql, params, (err, row) => err ? reject(err) : resolve(row)))
+// ── Convert SQLite ? placeholders to PostgreSQL $1 $2 … ───────────────────────
+function convertPlaceholders(sql) {
+  let i = 0
+  return sql.replace(/\?/g, () => `$${++i}`)
+}
 
-db.allAsync = (sql, params = []) =>
-  new Promise((resolve, reject) =>
-    db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows)))
+// ── Mimic SQLite's db.getAsync — returns single row or undefined ──────────────
+async function getAsync(sql, params = []) {
+  const { rows } = await pool.query(convertPlaceholders(sql), params)
+  return rows[0]
+}
 
-db.runAsync = (sql, params = []) =>
-  new Promise((resolve, reject) =>
-    db.run(sql, params, function(err) { err ? reject(err) : resolve({ id: this.lastID, changes: this.changes }) }))
+// ── Mimic SQLite's db.allAsync — returns array of rows ───────────────────────
+async function allAsync(sql, params = []) {
+  const { rows } = await pool.query(convertPlaceholders(sql), params)
+  return rows
+}
 
-module.exports = db
+// ── Mimic SQLite's db.runAsync — returns { id, changes } ─────────────────────
+// Appends RETURNING id automatically when INSERT is detected and no RETURNING clause exists
+async function runAsync(sql, params = []) {
+  let query = convertPlaceholders(sql)
+
+  const isInsert   = /^\s*INSERT/i.test(query)
+  const hasReturn  = /RETURNING/i.test(query)
+
+  if (isInsert && !hasReturn) {
+    query = query.replace(/;?\s*$/, ' RETURNING id')
+  }
+
+  const result = await pool.query(query, params)
+  return {
+    id:      result.rows?.[0]?.id ?? null,
+    changes: result.rowCount ?? 0,
+  }
+}
+
+// ── exec helper (used by migration script) ───────────────────────────────────
+async function exec(sql) {
+  await pool.query(sql)
+}
+
+module.exports = { getAsync, allAsync, runAsync, exec, pool }

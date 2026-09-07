@@ -192,8 +192,9 @@ router.post('/employees', auth, requireHR, async (req, res) => {
     const types = await db.allAsync('SELECT id, max_per_year FROM leave_types')
     for (const lt of types) {
       await db.runAsync(
-        `INSERT OR IGNORE INTO leave_balances (user_id,leave_type_id,year,allocated,used,remaining)
-         VALUES (?,?,?,?,0,?)`,
+        `INSERT INTO leave_balances (user_id,leave_type_id,year,allocated,used,remaining)
+         VALUES (?,?,?,?,0,?)
+         ON CONFLICT(user_id,leave_type_id,year) DO NOTHING`,
         [userId, lt.id, year, lt.max_per_year, lt.max_per_year]
       )
     }
@@ -530,7 +531,10 @@ router.post('/holidays', auth, requireHR, async (req, res) => {
     const htype    = type || (is_optional ? 'restricted' : 'gazetted')
     const hcat     = category || 'General'
     await db.runAsync(
-      `INSERT OR REPLACE INTO holidays (date, name, is_optional, type, category) VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO holidays (date, name, is_optional, type, category) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(date) DO UPDATE SET
+         name = EXCLUDED.name, is_optional = EXCLUDED.is_optional,
+         type = EXCLUDED.type, category = EXCLUDED.category`,
       [date, name, is_optional ? 1 : 0, htype, hcat]
     )
     res.status(201).json({ message: 'Holiday added' })

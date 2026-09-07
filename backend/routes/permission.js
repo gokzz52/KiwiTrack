@@ -94,7 +94,7 @@ router.put('/:id/approve', auth, requireHR, async (req, res) => {
     if (request.status !== 'pending') return res.status(400).json({ message: 'Already processed' })
 
     await db.runAsync(
-      `UPDATE permission_requests SET status='approved', approved_by=?, approved_at=datetime('now'), comment=? WHERE id=?`,
+      `UPDATE permission_requests SET status='approved', approved_by=?, approved_at=NOW(), comment=? WHERE id=?`,
       [req.user.id, comment || null, req.params.id]
     )
 
@@ -120,7 +120,7 @@ router.put('/:id/reject', auth, requireHR, async (req, res) => {
     if (request.status !== 'pending') return res.status(400).json({ message: 'Already processed' })
 
     await db.runAsync(
-      `UPDATE permission_requests SET status='rejected', approved_by=?, approved_at=datetime('now'), comment=? WHERE id=?`,
+      `UPDATE permission_requests SET status='rejected', approved_by=?, approved_at=NOW(), comment=? WHERE id=?`,
       [req.user.id, comment || null, req.params.id]
     )
 
