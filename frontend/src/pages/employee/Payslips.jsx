@@ -20,11 +20,9 @@ export default function EmpPayslips() {
   const handleDownload = async (slip) => {
     setDownloading(slip.id)
     try {
-      const res  = await api.get(`/payslip/download/${slip.id}`, { responseType: 'blob' })
-      const url  = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const link = document.createElement('a')
-      link.href = url; link.download = `payslip-${slip.year}-${String(slip.month).padStart(2,'0')}.pdf`
-      link.click(); URL.revokeObjectURL(url); toast.success('Payslip downloaded')
+      const res = await api.get(`/payslip/download/${slip.id}`)
+      window.open(res.data.url, '_blank')
+      toast.success('Payslip opened')
     } catch { toast.error('Download failed') }
     finally   { setDownloading(null) }
   }

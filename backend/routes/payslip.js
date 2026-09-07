@@ -85,18 +85,17 @@ router.get('/my', auth, async (req, res) => {
   }
 })
 
-// GET /api/payslip/download/:id — redirect to Cloudinary URL
+// GET /api/payslip/download/:id — return Cloudinary URL as JSON
 router.get('/download/:id', auth, async (req, res) => {
   try {
     const slip = await db.getAsync('SELECT * FROM payslips WHERE id = ?', [req.params.id])
     if (!slip) return res.status(404).json({ message: 'Payslip not found' })
 
-    // Employees can only access their own; HR can access any
     if (req.user.role === 'employee' && slip.user_id !== req.user.id)
       return res.status(403).json({ message: 'Access denied' })
 
-    // file_path is now a Cloudinary URL — redirect to it
-    res.redirect(slip.file_path)
+    // Return the Cloudinary URL so frontend can open it directly
+    res.json({ url: slip.file_path })
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }

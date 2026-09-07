@@ -50,11 +50,9 @@ export default function HRPayslips() {
   const handleDownload = async (slip) => {
     setDownloading(slip.id)
     try {
-      const res  = await api.get(`/payslip/download/${slip.id}`, { responseType: 'blob' })
-      const url  = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
-      const link = document.createElement('a')
-      link.href = url; link.download = `payslip-${slip.employee_name || selected?.name}-${slip.year}-${String(slip.month).padStart(2,'0')}.pdf`
-      link.click(); URL.revokeObjectURL(url)
+      const res  = await api.get(`/payslip/download/${slip.id}`)
+      // Open Cloudinary URL directly in new tab
+      window.open(res.data.url, '_blank')
     } catch { toast.error('Download failed') }
     finally   { setDownloading(null) }
   }
