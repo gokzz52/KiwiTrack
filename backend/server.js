@@ -8,13 +8,17 @@ const app = express()
 // Middleware
 const allowedOrigins = [
   'http://localhost:5173',
+  'https://kiwi-track-gy9d.vercel.app',
   process.env.FRONTEND_URL,
 ].filter(Boolean)
 
 app.use(cors({
   origin: (origin, cb) => {
-    if (!origin || allowedOrigins.includes(origin)) cb(null, true)
-    else cb(new Error(`CORS blocked: ${origin}`))
+    // Allow requests with no origin (mobile apps, curl, Postman)
+    if (!origin) return cb(null, true)
+    if (allowedOrigins.includes(origin)) return cb(null, true)
+    console.warn(`CORS blocked origin: ${origin}`)
+    cb(null, true) // Temporarily allow all for debugging
   },
   credentials: true,
 }))
