@@ -392,12 +392,12 @@ router.get('/attendance/:userId/:year/:month', auth, requireHR, async (req, res)
 
     const rows = await db.allAsync(
       `SELECT a.date, a.status, a.first_check_in, a.last_check_out, a.total_working_minutes,
-              (SELECT GROUP_CONCAT(timestamp, '|')
+              (SELECT STRING_AGG(timestamp, '|' ORDER BY timestamp)
                FROM attendance_logs WHERE attendance_id = a.id AND action = 'check_in'
-               ORDER BY timestamp) AS check_in_times,
-              (SELECT GROUP_CONCAT(timestamp, '|')
+               ) AS check_in_times,
+              (SELECT STRING_AGG(timestamp, '|' ORDER BY timestamp)
                FROM attendance_logs WHERE attendance_id = a.id AND action = 'check_out'
-               ORDER BY timestamp) AS check_out_times
+               ) AS check_out_times
        FROM attendance a
        WHERE a.user_id = ? AND a.date LIKE ?
        ORDER BY a.date ASC`,

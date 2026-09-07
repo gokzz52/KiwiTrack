@@ -276,12 +276,12 @@ router.get('/my', auth, async (req, res) => {
 
     const rows = await db.allAsync(
       `SELECT a.*,
-              (SELECT GROUP_CONCAT(timestamp, ',')
+              (SELECT STRING_AGG(timestamp, ',' ORDER BY timestamp)
                FROM attendance_logs WHERE attendance_id = a.id AND action = 'check_in'
-               ORDER BY timestamp) AS check_in_times,
-              (SELECT GROUP_CONCAT(timestamp, ',')
+               ) AS check_in_times,
+              (SELECT STRING_AGG(timestamp, ',' ORDER BY timestamp)
                FROM attendance_logs WHERE attendance_id = a.id AND action = 'check_out'
-               ORDER BY timestamp) AS check_out_times
+               ) AS check_out_times
        FROM attendance a
        WHERE a.user_id = ? AND a.date LIKE ?`,
       [req.user.id, `${year}-${pad}-%`]
