@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
+import { useNotifications } from '../context/NotificationContext'
 import ThemeToggle from './ThemeToggle'
 import toast from 'react-hot-toast'
 
@@ -47,8 +48,15 @@ const navItems = [
 export default function HRLayout() {
   const { user, logout } = useAuth()
   const { dark } = useTheme()
+  const { counts, markRead } = useNotifications()
   const navigate = useNavigate()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+
+  // HR sees dots for leave_submitted and permission_submitted only
+  const badgeMap = {
+    '/hr/leave':      counts.leave,
+    '/hr/permission': counts.permission,
+  }
 
   const handleLogout = () => {
     logout()
@@ -84,7 +92,11 @@ export default function HRLayout() {
           <NavLink
             key={item.to}
             to={item.to}
-            onClick={() => setSidebarOpen(false)}
+            onClick={() => {
+              setSidebarOpen(false)
+              const cat = { '/hr/leave': 'leave', '/hr/permission': 'permission' }[item.to]
+              if (cat) markRead(cat)
+            }}
             className={({ isActive }) =>
               isActive
                 ? 'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold text-white transition-all duration-150'
@@ -109,7 +121,10 @@ export default function HRLayout() {
                   <span className="w-0.5 h-5 rounded-full flex-shrink-0" style={{ background: '#F5C518' }} />
                 )}
                 <span style={{ color: isActive ? '#F5C518' : 'inherit' }}>{item.icon}</span>
-                {item.label}
+                <span className="flex-1">{item.label}</span>
+                {badgeMap[item.to] > 0 && (
+                  <span className="flex-shrink-0 w-2 h-2 rounded-full bg-red-500" />
+                )}
               </>
             )}
           </NavLink>

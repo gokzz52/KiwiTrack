@@ -1,6 +1,7 @@
 const router = require('express').Router()
 const db     = require('../db/database')
 const { auth, requireHR } = require('../middleware/auth')
+const { notify } = require('./notificationHelper')
 
 // GET /api/leave/types
 router.get('/types', auth, async (req, res) => {
@@ -70,6 +71,16 @@ router.post('/apply', auth, async (req, res) => {
     )
 
     res.status(201).json({ message: 'Leave request submitted', id: result.id, days })
+
+    // Notify all HR users about new leave request
+    const hrUsers = await db.allAsync(`SELECT id FROM users WHERE role='hr' AND status='active'`)
+    const applicant = await db.getAsync('SELECT name FROM users WHERE id=?', [req.user.id])
+    for (const hr of hrUsers) {
+      await notify(hr.id, 'leave_submitted',
+        'New Leave Request',
+        `${applicant.name} applied for ${days} day(s) leave`,
+        '/hr/leave')
+    }
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
@@ -159,6 +170,12 @@ router.put('/:id/approve', auth, requireHR, async (req, res) => {
     )
 
     res.json({ message: 'Leave approved' })
+
+    // Notify employee
+    await notify(request.user_id, 'leave_approved',
+      'Leave Approved ✓',
+      `Your leave request (${request.days} day(s)) has been approved`,
+      '/employee/leave')
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
@@ -184,6 +201,12 @@ router.put('/:id/reject', auth, requireHR, async (req, res) => {
     )
 
     res.json({ message: 'Leave rejected' })
+
+    // Notify employee
+    await notify(request.user_id, 'leave_rejected',
+      'Leave Request Rejected',
+      `Your leave request (${request.days} day(s)) has been rejected`,
+      '/employee/leave')
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }

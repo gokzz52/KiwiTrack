@@ -4,6 +4,7 @@ const cloudinary = require('cloudinary').v2
 const { CloudinaryStorage } = require('multer-storage-cloudinary')
 const db         = require('../db/database')
 const { auth, requireHR } = require('../middleware/auth')
+const { notify } = require('./notificationHelper')
 
 // ── Cloudinary config ─────────────────────────────────────────────────────────
 cloudinary.config({
@@ -66,6 +67,13 @@ router.post('/upload/:userId', auth, requireHR, upload.single('payslip'), async 
     )
 
     res.json({ message: 'Payslip uploaded successfully', url: fileUrl })
+
+    // Notify employee
+    const monthName = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][month - 1]
+    await notify(parseInt(req.params.userId), 'payslip_uploaded',
+      'New Payslip Available',
+      `Your payslip for ${monthName} ${year} has been uploaded`,
+      '/employee/payslips')
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }

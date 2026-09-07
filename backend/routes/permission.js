@@ -1,6 +1,7 @@
 const router = require('express').Router()
 const db     = require('../db/database')
 const { auth, requireHR } = require('../middleware/auth')
+const { notify } = require('./notificationHelper')
 
 const MONTHLY_CAP = 4 // max permissions per month
 
@@ -34,6 +35,16 @@ router.post('/apply', auth, async (req, res) => {
     )
 
     res.status(201).json({ message: 'Permission request submitted', id: result.id, hours })
+
+    // Notify all HR users about new permission request
+    const hrUsers = await db.allAsync(`SELECT id FROM users WHERE role='hr' AND status='active'`)
+    const applicant = await db.getAsync('SELECT name FROM users WHERE id=?', [req.user.id])
+    for (const hr of hrUsers) {
+      await notify(hr.id, 'permission_submitted',
+        'New Permission Request',
+        `${applicant.name} requested ${parseFloat(hours).toFixed(1)}h permission on ${date}`,
+        '/hr/permission')
+    }
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
@@ -106,6 +117,12 @@ router.put('/:id/approve', auth, requireHR, async (req, res) => {
     )
 
     res.json({ message: 'Permission approved' })
+
+    // Notify employee
+    await notify(request.user_id, 'permission_approved',
+      'Permission Approved ✓',
+      `Your permission request for ${request.date} has been approved`,
+      '/employee/permission')
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
@@ -131,6 +148,12 @@ router.put('/:id/reject', auth, requireHR, async (req, res) => {
     )
 
     res.json({ message: 'Permission rejected' })
+
+    // Notify employee
+    await notify(request.user_id, 'permission_rejected',
+      'Permission Request Rejected',
+      `Your permission request for ${request.date} has been rejected`,
+      '/employee/permission')
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message })
   }

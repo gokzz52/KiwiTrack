@@ -436,13 +436,11 @@ function TabMyData() {
   }, [])
 
   const downloadReport = () => {
-    const token = localStorage.getItem('token')
-    // Trigger a direct download via anchor
-    const a = document.createElement('a')
-    a.href = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/settings/employee/attendance-report?year=${year}&month=${month}`
-    // Attach token via query param for simple download (server should accept it)
-    a.href += `&token=${token}`
-    a.download = `attendance-${year}-${String(month).padStart(2,'0')}.csv`
+    const token   = localStorage.getItem('token')
+    const baseURL = import.meta.env.VITE_API_URL || '/api'
+    const a       = document.createElement('a')
+    a.href        = `${baseURL}/settings/employee/attendance-report?year=${year}&month=${month}&token=${token}`
+    a.download    = `attendance-${year}-${String(month).padStart(2, '0')}.csv`
     a.click()
   }
 

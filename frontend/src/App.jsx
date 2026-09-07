@@ -1,6 +1,7 @@
 
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
+import { NotificationProvider } from './context/NotificationContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import Login from './pages/Login'
 import VerificationModal from './components/VerificationModal'
@@ -42,8 +43,9 @@ function RootRedirect() {
 export default function App() {
   return (
     <AuthProvider>
-      {/* Single global instance — renders above every page/route */}
-      <VerificationModal />
+      <NotificationProvider>
+        {/* Single global instance — renders above every page/route */}
+        <VerificationModal />
       <Routes>
         {/* Public */}
         <Route path="/login" element={<Login />} />
@@ -79,6 +81,7 @@ export default function App() {
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
+      </NotificationProvider>
     </AuthProvider>
   )
 }
