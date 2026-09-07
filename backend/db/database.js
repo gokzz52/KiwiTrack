@@ -32,13 +32,17 @@ async function allAsync(sql, params = []) {
 
 // ── Mimic SQLite's db.runAsync — returns { id, changes } ─────────────────────
 // Appends RETURNING id automatically when INSERT is detected and no RETURNING clause exists
+// Skips RETURNING id for tables known to not have an id column
+const NO_ID_TABLES = ['company_settings']
+
 async function runAsync(sql, params = []) {
   let query = convertPlaceholders(sql)
 
-  const isInsert   = /^\s*INSERT/i.test(query)
-  const hasReturn  = /RETURNING/i.test(query)
+  const isInsert  = /^\s*INSERT/i.test(query)
+  const hasReturn = /RETURNING/i.test(query)
+  const hasNoId   = NO_ID_TABLES.some(t => query.toLowerCase().includes(t))
 
-  if (isInsert && !hasReturn) {
+  if (isInsert && !hasReturn && !hasNoId) {
     query = query.replace(/;?\s*$/, ' RETURNING id')
   }
 
