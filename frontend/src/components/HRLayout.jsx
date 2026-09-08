@@ -140,8 +140,13 @@ export default function HRLayout() {
         {/* User card */}
         <div className="flex items-center gap-3 px-3 py-3 rounded-xl"
           style={{ background: 'rgba(255,255,255,0.05)' }}>
-          <div className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 text-sm font-bold"
-            style={{ background: 'rgba(245,197,24,0.2)', color: '#F5C518' }}>
+          {user?.profile_photo_url ? (
+            <img src={user.profile_photo_url} alt={user.name}
+              className="w-8 h-8 rounded-full flex-shrink-0 object-cover"
+              onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='flex' }} />
+          ) : null}
+          <div className="w-8 h-8 rounded-full flex-shrink-0 items-center justify-center text-sm font-bold"
+            style={{ background: 'rgba(245,197,24,0.2)', color: '#F5C518', display: user?.profile_photo_url ? 'none' : 'flex' }}>
             {user?.name?.[0]?.toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">

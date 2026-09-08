@@ -1,7 +1,9 @@
 require('dotenv').config()
-const express = require('express')
-const cors    = require('cors')
-const path    = require('path')
+const express  = require('express')
+const cors     = require('cors')
+const path     = require('path')
+const session  = require('express-session')
+const passport = require('passport')
 
 const app = express()
 
@@ -24,6 +26,18 @@ app.use(cors({
 }))
 app.use(express.json())
 app.use(express.urlencoded({ extended: true }))
+
+// ── Session (only used during the Google OAuth redirect round-trip) ───────────
+app.use(session({
+  secret:            process.env.JWT_SECRET,
+  resave:            false,
+  saveUninitialized: false,
+  cookie:            { secure: process.env.NODE_ENV === 'production', maxAge: 5 * 60 * 1000 },
+}))
+app.use(passport.initialize())
+app.use(passport.session())
+passport.serializeUser((user, done) => done(null, user))
+passport.deserializeUser((user, done) => done(null, user))
 
 // Routes
 app.use('/api/auth',          require('./routes/auth'))

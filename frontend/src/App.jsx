@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext'
 import { NotificationProvider } from './context/NotificationContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import Login from './pages/Login'
+import GoogleCallback from './pages/GoogleCallback'
 import VerificationModal from './components/VerificationModal'
 import { useAuth } from './context/AuthContext'
 // Employee pages
@@ -49,6 +50,7 @@ export default function App() {
       <Routes>
         {/* Public */}
         <Route path="/login" element={<Login />} />
+        <Route path="/auth/google/callback" element={<GoogleCallback />} />
         <Route path="/"      element={<RootRedirect />} />
 
         {/* Employee portal */}

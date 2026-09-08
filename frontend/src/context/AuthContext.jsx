@@ -47,8 +47,13 @@ export function AuthProvider({ children }) {
     setUser(updated)
   }, [user])
 
+  // Called by GoogleCallback after OAuth redirect — stores user same as login()
+  const setGoogleAuth = useCallback((googleUser) => {
+    setUser(googleUser)
+  }, [])
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, updateUser, setGoogleAuth }}>
       {children}
     </AuthContext.Provider>
   )

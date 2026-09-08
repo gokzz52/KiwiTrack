@@ -1,10 +1,57 @@
-const router   = require('express').Router()
-const bcrypt   = require('bcryptjs')
-const jwt      = require('jsonwebtoken')
-const crypto   = require('crypto')
+const router     = require('express').Router()
+const bcrypt     = require('bcryptjs')
+const jwt        = require('jsonwebtoken')
+const crypto     = require('crypto')
 const nodemailer = require('nodemailer')
-const db       = require('../db/database')
-const { auth } = require('../middleware/auth')
+const passport   = require('passport')
+const GoogleStrategy = require('passport-google-oauth20').Strategy
+const db         = require('../db/database')
+const { auth }   = require('../middleware/auth')
+
+// ── Google OAuth Strategy ─────────────────────────────────────────────────────
+passport.use(new GoogleStrategy(
+  {
+    clientID:     process.env.GOOGLE_CLIENT_ID,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    callbackURL:  process.env.GOOGLE_CALLBACK_URL,
+  },
+  async (accessToken, refreshToken, profile, done) => {
+    try {
+      const email   = profile.emails?.[0]?.value?.toLowerCase()
+      const picture = profile.photos?.[0]?.value || null
+      const name    = profile.displayName || email
+
+      if (!email) return done(new Error('No email returned from Google'), null)
+
+      // Find existing user by email — never create duplicates
+      let user = await db.getAsync('SELECT * FROM users WHERE email = ?', [email])
+
+      if (user) {
+        // Existing user — update picture if Google provides one, preserve everything else
+        if (picture && user.profile_photo_url !== picture) {
+          await db.runAsync(
+            'UPDATE users SET profile_photo_url = ? WHERE id = ?',
+            [picture, user.id]
+          )
+          user = { ...user, profile_photo_url: picture }
+        }
+        if (user.status === 'inactive') return done(null, false, { message: 'Account deactivated' })
+      } else {
+        // New user — create with employee role (HR must be created manually)
+        const result = await db.runAsync(
+          `INSERT INTO users (name, email, password_hash, role, status, profile_photo_url)
+           VALUES (?, ?, ?, 'employee', 'active', ?)`,
+          [name, email, 'GOOGLE_AUTH', picture]
+        )
+        user = await db.getAsync('SELECT * FROM users WHERE id = ?', [result.id])
+      }
+
+      return done(null, user)
+    } catch (err) {
+      return done(err, null)
+    }
+  }
+))
 
 // ── Email transporter (lazy-initialised so missing SMTP config only breaks
 //    forgot-password, not the rest of the app) ─────────────────────────────
@@ -240,5 +287,35 @@ router.post('/reset-password', async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message })
   }
 })
+
+// ── GET /api/auth/google ──────────────────────────────────────────────────────
+// Initiates Google OAuth flow
+router.get('/google',
+  passport.authenticate('google', { scope: ['openid', 'profile', 'email'] })
+)
+
+// ── GET /api/auth/google/callback ─────────────────────────────────────────────
+// Google redirects here after user approves
+router.get('/google/callback',
+  passport.authenticate('google', { session: false, failureRedirect: `${process.env.FRONTEND_URL || 'http://localhost:5173'}/login?error=google_failed` }),
+  (req, res) => {
+    const user = req.user
+
+    // Generate the same JWT as the existing email/password login
+    const token = jwt.sign(
+      { id: user.id, role: user.role, email: user.email },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '8h' }
+    )
+
+    // Strip sensitive fields — same as existing login
+    const { password_hash, reset_token, reset_expires, ...safeUser } = user
+
+    // Encode user as URL-safe base64 and redirect to frontend
+    const userEncoded = Buffer.from(JSON.stringify(safeUser)).toString('base64url')
+    const frontendURL = process.env.FRONTEND_URL || 'http://localhost:5173'
+    res.redirect(`${frontendURL}/auth/google/callback?token=${token}&user=${userEncoded}`)
+  }
+)
 
 module.exports = router
