@@ -114,6 +114,8 @@ export default function EmpDashboard() {
   const [loading,  setLoading]  = useState(true)
   const [clocking, setClocking] = useState(false)
   const [showCheckinTip, setShowCheckinTip] = useState(false)
+  const [liveMins, setLiveMins] = useState(null) // live ticker when session open
+  const tickRef = useRef(null)
 
   const fetchAll = async () => {
     try {
@@ -129,6 +131,43 @@ export default function EmpDashboard() {
   }
 
   useEffect(() => { fetchAll() }, [])
+
+  // ── Live worked-time ticker ───────────────────────────────────────────────
+  // When session is open (last_action === 'check_in'), tick every second
+  useEffect(() => {
+    clearInterval(tickRef.current)
+
+    if (!today) { setLiveMins(null); return }
+
+    const isOpen = today.last_action === 'check_in'
+    if (!isOpen) { setLiveMins(null); return }
+
+    // Find the timestamp of the last check_in from logs
+    const logs = today.logs || []
+    const lastCheckInLog = [...logs].reverse().find(l => l.action === 'check_in')
+    if (!lastCheckInLog) { setLiveMins(null); return }
+
+    // Parse HH:MM or HH:MM:SS into minutes since midnight
+    const toMins = (t) => {
+      if (!t) return 0
+      const parts = t.split(':').map(Number)
+      return parts[0] * 60 + parts[1]
+    }
+
+    const checkInMins = toMins(lastCheckInLog.timestamp)
+    const base = today.total_working_minutes || 0 // already-completed session minutes
+
+    const tick = () => {
+      const istNow  = new Date(new Date().getTime() + 330 * 60 * 1000)
+      const nowMins = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
+      const sessionMins = Math.max(0, nowMins - checkInMins)
+      setLiveMins(base + sessionMins)
+    }
+
+    tick() // run immediately
+    tickRef.current = setInterval(tick, 60000) // update every minute
+    return () => clearInterval(tickRef.current)
+  }, [today])
 
   const handleClock = async (action) => {
     setClocking(true)
@@ -174,8 +213,8 @@ export default function EmpDashboard() {
   }
   const sc = statusConfig[today?.status] || { bg: 'var(--bg-surface-2)', color: 'var(--text-muted)', label: 'Not Marked' }
 
-  // Total worked today formatted as Xh YYm
-  const totalMins = today?.total_working_minutes || 0
+  // Total worked today — use live ticker when session open, else DB value
+  const totalMins = liveMins !== null ? liveMins : (today?.total_working_minutes || 0)
   const workedStr = totalMins > 0
     ? `${Math.floor(totalMins / 60)}h ${String(totalMins % 60).padStart(2, '0')}m`
     : null
@@ -215,17 +254,29 @@ export default function EmpDashboard() {
           </div>
 
           {/* Total worked today */}
-          {workedStr && (
+          {(workedStr || canCheckOut) && (
             <div className="flex items-center gap-2 px-3 py-2 rounded-xl"
               style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-light)' }}>
-              <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24"
-                stroke="currentColor" strokeWidth={2} style={{ color: '#059669' }}>
-                <path strokeLinecap="round" strokeLinejoin="round"
-                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
+              {canCheckOut && liveMins !== null ? (
+                <span className="relative flex-shrink-0 w-2 h-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                </span>
+              ) : (
+                <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24"
+                  stroke="currentColor" strokeWidth={2} style={{ color: '#059669' }}>
+                  <path strokeLinecap="round" strokeLinejoin="round"
+                    d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              )}
               <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Worked today: <span style={{ color: '#059669' }}>{workedStr}</span>
-                {canCheckOut && <span className="ml-1 text-xs" style={{ color: 'var(--text-muted)' }}>(session open)</span>}
+                Worked today:{' '}
+                <span style={{ color: '#059669' }}>
+                  {workedStr || '0h 00m'}
+                </span>
+                {canCheckOut && (
+                  <span className="ml-1 text-xs" style={{ color: 'var(--text-muted)' }}>(live)</span>
+                )}
               </span>
             </div>
           )}
