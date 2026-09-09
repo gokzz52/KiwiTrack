@@ -147,9 +147,17 @@ export default function EmpDashboard() {
     const lastCheckInLog = [...logs].reverse().find(l => l.action === 'check_in')
     if (!lastCheckInLog) { setLiveMins(null); return }
 
-    // Parse HH:MM or HH:MM:SS into minutes since midnight
+    // Parse timestamp — handles HH:MM, HH:MM:SS, or full ISO datetime
     const toMins = (t) => {
       if (!t) return 0
+      // If it's a full ISO string like "2026-09-09T04:16:00.000Z", extract time portion
+      // and convert from UTC to IST (+330 mins)
+      if (t.includes('T') || t.includes('Z')) {
+        const d = new Date(t)
+        const istMins = (d.getUTCHours() * 60 + d.getUTCMinutes() + 330) % (24 * 60)
+        return istMins
+      }
+      // Plain HH:MM or HH:MM:SS
       const parts = t.split(':').map(Number)
       return parts[0] * 60 + parts[1]
     }
@@ -215,8 +223,8 @@ export default function EmpDashboard() {
 
   // Total worked today — use live ticker when session open, else DB value
   const totalMins = liveMins !== null ? liveMins : (today?.total_working_minutes || 0)
-  const workedStr = totalMins > 0
-    ? `${Math.floor(totalMins / 60)}h ${String(totalMins % 60).padStart(2, '0')}m`
+  const workedStr = (canCheckOut || totalMins > 0)
+    ? `${Math.floor(totalMins / 60)}h ${String(totalMins % 60).padStart(2, '00')}m`
     : null
 
   return (
