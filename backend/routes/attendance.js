@@ -312,7 +312,7 @@ router.get('/summary', auth, async (req, res) => {
     )
 
     const recorded = { present: 0, absent: 0, late: 0, half_day: 0, on_leave: 0, holiday: 0, weekend: 0 }
-    rows.forEach(r => { if (recorded[r.status] !== undefined) recorded[r.status] = r.count })
+    rows.forEach(r => { if (recorded[r.status] !== undefined) recorded[r.status] = parseInt(r.count, 10) })
 
     const today   = new Date()
     const lastDay = (year === today.getFullYear() && month === today.getMonth() + 1)
