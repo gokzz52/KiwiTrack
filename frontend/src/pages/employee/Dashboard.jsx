@@ -101,9 +101,11 @@ function TodayTimeline({ logs }) {
 // ── Main dashboard ────────────────────────────────────────────────────────────
 export default function EmpDashboard() {
   const { user } = useAuth()
-  const now   = new Date()
-  const year  = now.getFullYear()
-  const month = now.getMonth() + 1
+  // Use IST date for display (browser is already in IST for Indian users,
+  // but being explicit ensures correct month/year regardless of timezone)
+  const now   = new Date(new Date().getTime() + 330 * 60 * 1000) // UTC+5:30
+  const year  = now.getUTCFullYear()
+  const month = now.getUTCMonth() + 1
 
   const [today,    setToday]    = useState(null)
   const [summary,  setSummary]  = useState(null)
@@ -133,12 +135,21 @@ export default function EmpDashboard() {
     try {
       const res = await api.post(`/attendance/${action}`)
       toast.success(res.data.message)
-      if (action === 'check-in') setShowCheckinTip(true)
-      if (action === 'check-out') setShowCheckinTip(false)
+      if (action === 'check-in') {
+        setShowCheckinTip(true)
+        // Optimistic update — flip button immediately
+        setToday(prev => ({ ...prev, last_action: 'check_in', first_check_in: prev?.first_check_in || res.data.time }))
+      }
+      if (action === 'check-out') {
+        setShowCheckinTip(false)
+        // Optimistic update — flip button immediately
+        setToday(prev => ({ ...prev, last_action: 'check_out', last_check_out: res.data.time }))
+      }
+      setClocking(false)
+      // Refresh full data in background — don't block the button
       fetchAll()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Error')
-    } finally {
       setClocking(false)
     }
   }

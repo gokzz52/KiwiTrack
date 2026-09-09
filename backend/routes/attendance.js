@@ -40,7 +40,16 @@ function hhmm(t) {
   return t.slice(0, 5)
 }
 
-// ── Compute status from first check-in time ───────────────────────────────────
+// ── IST time helper ───────────────────────────────────────────────────────────
+// Railway runs on UTC. Convert to IST (UTC+5:30) for date/time storage.
+function nowIST() {
+  const now = new Date()
+  // Offset IST = UTC + 330 minutes
+  const ist = new Date(now.getTime() + 330 * 60 * 1000)
+  const date = ist.toISOString().split('T')[0]                // YYYY-MM-DD
+  const time = ist.toISOString().split('T')[1].slice(0, 8)   // HH:MM:SS
+  return { date, time, ist }
+}
 function computeStatus(firstCheckInTime, settings) {
   const mins       = toMins(hhmm(firstCheckInTime))
   const lateMin    = toMins(settings.late_threshold_time)
@@ -87,9 +96,7 @@ async function ensureAttendanceRow(userId, date) {
 // ── POST /api/attendance/check-in ─────────────────────────────────────────────
 router.post('/check-in', auth, async (req, res) => {
   try {
-    const now    = new Date()
-    const date   = now.toISOString().split('T')[0]
-    const time   = now.toTimeString().slice(0, 8)   // HH:MM:SS server time
+    const { date, time } = nowIST()
 
     // Validate: reject if already checked in (last log = check_in with no following check_out)
     const lastLog = await db.getAsync(
@@ -157,9 +164,7 @@ router.post('/check-in', auth, async (req, res) => {
 // ── POST /api/attendance/check-out ────────────────────────────────────────────
 router.post('/check-out', auth, async (req, res) => {
   try {
-    const now  = new Date()
-    const date = now.toISOString().split('T')[0]
-    const time = now.toTimeString().slice(0, 8)
+    const { date, time } = nowIST()
 
     // Validate: must have an open check-in
     const lastLog = await db.getAsync(
@@ -243,7 +248,7 @@ router.post('/check-out', auth, async (req, res) => {
 // Returns attendance row + today's log entries + last action
 router.get('/today', auth, async (req, res) => {
   try {
-    const date   = new Date().toISOString().split('T')[0]
+    const { date } = nowIST()
     const record = await db.getAsync(
       'SELECT * FROM attendance WHERE user_id = ? AND date = ?',
       [req.user.id, date]
