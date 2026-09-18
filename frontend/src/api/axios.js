@@ -1,8 +1,10 @@
 import axios from 'axios'
 
-// In production VITE_API_URL is set to https://kiwitrack-production.up.railway.app/api
 // In development the Vite proxy forwards /api → localhost:5000
-const BASE_URL = import.meta.env.VITE_API_URL ?? '/api'
+// In production always use the live API domain
+const BASE_URL = import.meta.env.DEV
+  ? '/api'
+  : 'https://api.kiwicloudtech.co.in/api'
 
 const api = axios.create({
   baseURL: BASE_URL,
