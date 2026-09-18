@@ -673,7 +673,7 @@ export default function Login() {
             <div className="flex-1 h-px" style={{ background: '#E5E7EB' }} />
           </div>
           <a
-            href={`${import.meta.env.VITE_API_URL || '/api'}/auth/google`}
+            href={`${import.meta.env.DEV ? '/api' : 'https://api.kiwicloudtech.co.in/api'}/auth/google`}
             className="flex items-center justify-center gap-3 w-full py-2.5 rounded-lg text-sm font-medium border transition-all duration-150 hover:bg-gray-50"
             style={{ border: '1px solid #E5E7EB', color: '#374151', background: '#fff' }}
           >

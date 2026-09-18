@@ -210,7 +210,8 @@ export default function EmpDashboard() {
   const logs        = today?.logs || []
 
   const monthName = now.toLocaleString('default', { month: 'long' })
-  const greeting  = now.getHours() < 12 ? 'Good morning' : now.getHours() < 17 ? 'Good afternoon' : 'Good evening'
+  const istHour   = now.getUTCHours() // now is already UTC+5:30 shifted, so UTCHours = IST hour
+  const greeting  = istHour < 12 ? 'Good morning' : istHour < 17 ? 'Good afternoon' : 'Good evening'
 
   const statusConfig = {
     present:  { bg: '#ECFDF5', color: '#059669', label: 'Present' },
