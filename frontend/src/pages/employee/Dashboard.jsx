@@ -250,7 +250,9 @@ export default function EmpDashboard() {
           <div className="grid grid-cols-2 gap-3">
             {[
               ['First In',  fmt12(today?.first_check_in  || today?.check_in),  '#059669'],
-              ['Last Out',  fmt12(today?.last_check_out  || today?.check_out), '#DC2626'],
+              // Only show Last Out when not currently checked in — hide verification
+              // auto-checkout times while the employee is still in an active session
+              ['Last Out',  canCheckOut ? null : fmt12(today?.last_check_out || today?.check_out), '#DC2626'],
             ].map(([label, val, col]) => (
               <div key={label} className="rounded-xl p-4"
                 style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-light)' }}>
