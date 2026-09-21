@@ -1,0 +1,45 @@
+{
+  "name": "kiwitrack-desktop-agent",
+  "version": "1.0.0",
+  "description": "KiwiTrack Desktop Activity Monitor — detects keyboard/mouse activity system-wide and sends heartbeats to the KiwiTrack backend.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win --x64",
+    "build:linux": "electron-builder --linux --x64",
+    "build:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "axios": "1.7.3",
+    "electron-store": "8.1.0",
+    "iohook": "0.9.3"
+  },
+  "devDependencies": {
+    "electron": "31.3.1",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "co.kiwicloudtech.agent",
+    "productName": "KiwiTrack Agent",
+    "icon": "public/icon.png",
+    "win": {
+      "target": "nsis",
+      "requestedExecutionLevel": "requireAdministrator"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.business"
+    },
+    "files": [
+      "src/**/*",
+      "public/**/*"
+    ],
+    "extraMetadata": {
+      "main": "src/main.js"
+    }
+  }
+}

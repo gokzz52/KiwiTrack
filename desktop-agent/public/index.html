@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KiwiTrack Agent</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0D1020;
+      --card:     #161929;
+      --border:   #252A3E;
+      --accent:   #F5C518;
+      --accent2:  #D97706;
+      --text:     #E8EAF0;
+      --muted:    #6B7A99;
+      --success:  #059669;
+      --warning:  #D97706;
+      --danger:   #DC2626;
+      --active:   #10B981;
+      --idle:     #F59E0B;
+      --offline:  #6B7A99;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* ── Layout ── */
+    #app { display: flex; flex-direction: column; height: 100vh; }
+
+    /* ── Header ── */
+    .header {
+      display: flex; align-items: center; gap: 10px;
+      padding: 16px 20px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .logo {
+      width: 32px; height: 32px; border-radius: 8px;
+      background: rgba(245,197,24,0.15);
+      border: 1px solid rgba(245,197,24,0.3);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; flex-shrink: 0;
+    }
+    .header-title { font-size: 15px; font-weight: 700; letter-spacing: -0.3px; }
+    .header-sub   { font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+    /* ── Content ── */
+    .content { flex: 1; overflow-y: auto; padding: 20px; }
+
+    /* ── Card ── */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+
+    /* ── Status pill ── */
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 20px;
+      font-size: 12px; font-weight: 600;
+    }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .status-active  { background: rgba(16,185,129,0.15); color: var(--active); }
+    .status-active .status-dot  { background: var(--active); animation: pulse 2s infinite; }
+    .status-idle    { background: rgba(245,158,11,0.15); color: var(--idle); }
+    .status-idle .status-dot    { background: var(--idle); }
+    .status-offline { background: rgba(107,122,153,0.15); color: var(--offline); }
+    .status-offline .status-dot { background: var(--offline); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    /* ── Stats grid ── */
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .stat {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 12px;
+    }
+    .stat-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-value { font-size: 18px; font-weight: 700; color: var(--text); margin-top: 2px; }
+
+    /* ── Buttons ── */
+    .btn {
+      width: 100%; padding: 10px; border-radius: 8px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      border: none; transition: opacity 0.15s; outline: none;
+    }
+    .btn:hover  { opacity: 0.88; }
+    .btn:active { opacity: 0.76; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #090B1A; }
+    .btn-danger  { background: var(--danger); color: #fff; margin-top: 8px; }
+    .btn-ghost   {
+      background: transparent; color: var(--muted);
+      border: 1px solid var(--border); margin-top: 8px;
+    }
+
+    /* ── Form ── */
+    .label { font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; display: block; }
+    .input {
+      width: 100%; padding: 9px 12px; border-radius: 8px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      color: var(--text); font-size: 13px; outline: none;
+      transition: border-color 0.15s;
+    }
+    .input:focus { border-color: var(--accent); }
+    .form-group  { margin-bottom: 14px; }
+
+    /* ── Error ── */
+    .error {
+      background: rgba(220,38,38,0.1); border: 1px solid rgba(220,38,38,0.3);
+      color: #FCA5A5; border-radius: 8px; padding: 10px 12px;
+      font-size: 12px; margin-bottom: 12px; display: none;
+    }
+    .error.show { display: block; }
+
+    /* ── Divider ── */
+    .divider { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+
+    /* ── Small text ── */
+    .text-xs   { font-size: 11px; color: var(--muted); }
+    .text-sm   { font-size: 12px; color: var(--muted); }
+    .mt-1      { margin-top: 4px; }
+    .mt-2      { margin-top: 8px; }
+    .flex      { display: flex; }
+    .between   { justify-content: space-between; align-items: center; }
+    .gap-2     { gap: 8px; }
+
+    /* ── Spinner ── */
+    .spinner {
+      width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.2);
+      border-top-color: #090B1A; border-radius: 50%;
+      animation: spin 0.6s linear infinite; display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Views ── */
+    .view { display: none; }
+    .view.active { display: block; }
+
+    /* ── Session window info ── */
+    .info-box {
+      background: rgba(245,197,24,0.06);
+      border: 1px solid rgba(245,197,24,0.2);
+      border-radius: 8px; padding: 10px 12px;
+      font-size: 11px; color: rgba(245,197,24,0.8); margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <!-- Header (always visible) -->
+  <div class="header">
+    <div class="logo">🥝</div>
+    <div>
+      <div class="header-title">KiwiTrack Agent</div>
+      <div class="header-sub" id="header-sub">Activity Monitor</div>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <!-- ── LOGIN VIEW ── -->
+    <div id="view-login" class="view active">
+      <div class="card" style="margin-bottom:16px">
+        <p style="font-size:13px;font-weight:600;margin-bottom:4px">Sign in to start monitoring</p>
+        <p class="text-sm">Your activity will be reported to KiwiTrack during your attendance session.</p>
+      </div>
+
+      <div id="login-error" class="error"></div>
+
+      <div class="form-group">
+        <label class="label" for="email">Email address</label>
+        <input class="input" id="email" type="email" placeholder="you@company.com" autocomplete="email" />
+      </div>
+      <div class="form-group">
+        <label class="label" for="password">Password</label>
+        <input class="input" id="password" type="password" placeholder="••••••••" autocomplete="current-password" />
+      </div>
+
+      <button class="btn btn-primary" id="btn-login">Sign in</button>
+
+      <div class="info-box">
+        🔒 Only activity signals are collected — keyboard counts, mouse counts. No keystrokes, screenshots, or coordinates are recorded.
+      </div>
+    </div>
+
+    <!-- ── STATUS VIEW (logged in, not tracking) ── -->
+    <div id="view-idle" class="view">
+      <div class="card">
+        <div class="flex between">
+          <div>
+            <p style="font-size:13px;font-weight:600" id="idle-name">—</p>
+            <p class="text-xs mt-1" id="idle-employee-id">—</p>
+          </div>
+          <span class="status-pill status-offline">
+            <span class="status-dot"></span>
+            Not tracking
+          </span>
+        </div>
+        <hr class="divider" />
+        <p class="text-sm">Check in to your attendance to start activity monitoring.</p>
+        <button class="btn btn-primary mt-2" id="btn-open-web">Open KiwiTrack ↗</button>
+        <button class="btn btn-ghost" id="btn-logout-idle">Sign out</button>
+      </div>
+    </div>
+
+    <!-- ── TRACKING VIEW (active monitoring) ── -->
+    <div id="view-tracking" class="view">
+      <div class="card">
+        <div class="flex between">
+          <div>
+            <p style="font-size:13px;font-weight:600" id="tracking-name">—</p>
+            <p class="text-xs mt-1" id="tracking-employee-id">—</p>
+          </div>
+          <span class="status-pill" id="tracking-status-pill">
+            <span class="status-dot"></span>
+            <span id="tracking-status-text">Active</span>
+          </span>
+        </div>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label">Active time</div>
+            <div class="stat-value" id="stat-active">0h 0m</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Idle time</div>
+            <div class="stat-value" id="stat-idle">0h 0m</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Keystrokes</div>
+            <div class="stat-value" id="stat-keys">0</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Mouse events</div>
+            <div class="stat-value" id="stat-mouse">0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="flex between">
+          <span class="text-xs">Agent connection</span>
+          <span class="status-pill" id="agent-conn-pill" style="font-size:11px;padding:3px 8px">
+            <span class="status-dot"></span>
+            <span id="agent-conn-text">Connected</span>
+          </span>
+        </div>
+        <div class="text-xs mt-1" id="last-heartbeat" style="color:var(--muted)">—</div>
+      </div>
+
+      <button class="btn btn-danger" id="btn-stop-tracking">Stop monitoring</button>
+      <button class="btn btn-ghost" id="btn-logout-tracking">Sign out</button>
+
+      <div class="info-box mt-2">
+        ⏱ Checks every 30 s · Idle after 5 min of no activity
+      </div>
+    </div>
+
+  </div><!-- /content -->
+</div><!-- /app -->
+
+<script>
+// ── Helpers ─────────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id)
+const API = 'https://api.kiwicloudtech.co.in/api'
+
+let cumulativeStats = { activeSeconds: 0, idleSeconds: 0, keyboard: 0, mouse: 0 }
+
+function showView(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'))
+  $(`view-${name}`).classList.add('active')
+}
+
+function fmtDuration(seconds) {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return `${h}h ${m}m`
+}
+
+function fmtTime(iso) {
+  if (!iso) return 'Never'
+  const d = new Date(iso)
+  return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
+function setTrackingStatus(status) {
+  const pill = $('tracking-status-pill')
+  const text = $('tracking-status-text')
+  pill.className = `status-pill status-${status.toLowerCase()}`
+  text.textContent = status.charAt(0) + status.slice(1).toLowerCase()
+}
+
+function showError(msg) {
+  const el = $('login-error')
+  el.textContent = msg
+  el.classList.add('show')
+}
+function hideError() {
+  $('login-error').classList.remove('show')
+}
+
+// ── Login ──────────────────────────────────────────────────────────────────
+$('btn-login').addEventListener('click', async () => {
+  const email    = $('email').value.trim()
+  const password = $('password').value
+  if (!email || !password) { showError('Please enter your email and password.'); return }
+
+  const btn = $('btn-login')
+  btn.disabled  = true
+  btn.innerHTML = '<span class="spinner"></span>'
+  hideError()
+
+  try {
+    const res  = await fetch(`${API}/auth/login`, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ email, password }),
+    })
+    const data = await res.json()
+    if (!res.ok) { showError(data.message || 'Login failed'); return }
+    if (data.user.role !== 'employee') { showError('Only employees can use the desktop agent.'); return }
+
+    await window.ktAgent.set('token', data.token)
+    await window.ktAgent.set('user', data.user)
+
+    // Check if already checked in today — if so, start tracking immediately
+    const todayRes = await fetch(`${API}/attendance/today`, {
+      headers: { Authorization: `Bearer ${data.token}` },
+    })
+    const today = await todayRes.json()
+
+    if (today.last_action === 'check_in' && today.id) {
+      await window.ktAgent.startTracking({
+        token:        data.token,
+        attendanceId: today.id,
+        user:         data.user,
+      })
+      populateTrackingView(data.user)
+      showView('tracking')
+    } else {
+      populateIdleView(data.user)
+      showView('idle')
+    }
+  } catch (err) {
+    showError('Network error — check your connection.')
+  } finally {
+    btn.disabled  = false
+    btn.innerHTML = 'Sign in'
+  }
+})
+
+// ── Idle view ──────────────────────────────────────────────────────────────
+$('btn-open-web').addEventListener('click', () => {
+  window.ktAgent.openBrowser('https://app.kiwicloudtech.co.in/employee/dashboard')
+})
+$('btn-logout-idle').addEventListener('click', async () => {
+  await window.ktAgent.clearAuth()
+  showView('login')
+})
+
+// ── Tracking view ──────────────────────────────────────────────────────────
+$('btn-stop-tracking').addEventListener('click', async () => {
+  await window.ktAgent.stopTracking()
+  const user = await window.ktAgent.get('user')
+  populateIdleView(user)
+  showView('idle')
+})
+$('btn-logout-tracking').addEventListener('click', async () => {
+  await window.ktAgent.clearAuth()
+  showView('login')
+})
+
+// ── Populate views ─────────────────────────────────────────────────────────
+function populateIdleView(user) {
+  $('idle-name').textContent        = user?.name        || '—'
+  $('idle-employee-id').textContent = user?.employee_id || '—'
+  $('header-sub').textContent       = 'Not monitoring'
+}
+
+function populateTrackingView(user) {
+  $('tracking-name').textContent        = user?.name        || '—'
+  $('tracking-employee-id').textContent = user?.employee_id || '—'
+  $('header-sub').textContent           = 'Monitoring active'
+  cumulativeStats = { activeSeconds: 0, idleSeconds: 0, keyboard: 0, mouse: 0 }
+  updateStatsUI()
+}
+
+function updateStatsUI() {
+  $('stat-active').textContent = fmtDuration(cumulativeStats.activeSeconds)
+  $('stat-idle').textContent   = fmtDuration(cumulativeStats.idleSeconds)
+  $('stat-keys').textContent   = cumulativeStats.keyboard.toLocaleString()
+  $('stat-mouse').textContent  = cumulativeStats.mouse.toLocaleString()
+}
+
+// ── Status updates from main process ──────────────────────────────────────
+const removeListener = window.ktAgent.onStatusUpdate(data => {
+  if (data.status)        setTrackingStatus(data.status)
+  if (data.lastHeartbeat) $('last-heartbeat').textContent = `Last heartbeat: ${fmtTime(data.lastHeartbeat)}`
+
+  if (typeof data.agentConnected === 'boolean') {
+    const pill = $('agent-conn-pill')
+    const text = $('agent-conn-text')
+    if (data.agentConnected) {
+      pill.className = 'status-pill status-active'
+      text.textContent = 'Connected'
+    } else {
+      pill.className = 'status-pill status-idle'
+      text.textContent = 'Reconnecting…'
+    }
+  }
+
+  // Accumulate stats from heartbeat intervals
+  if (data.activeSeconds != null) {
+    cumulativeStats.activeSeconds += data.activeSeconds || 0
+    cumulativeStats.idleSeconds   += data.idleSeconds   || 0
+    cumulativeStats.keyboard      += data.keyboard      || 0
+    cumulativeStats.mouse         += data.mouse         || 0
+    updateStatsUI()
+  }
+
+  if (data.reason) {
+    // Session ended — go back to idle
+    const user = window.ktAgent.get('user').then(u => {
+      populateIdleView(u)
+      showView('idle')
+    })
+  }
+})
+
+// ── Init on load ───────────────────────────────────────────────────────────
+;(async () => {
+  const status = await window.ktAgent.getStatus()
+
+  if (!status.user) {
+    showView('login')
+    return
+  }
+
+  if (status.isTracking) {
+    populateTrackingView(status.user)
+    setTrackingStatus(status.status || 'ACTIVE')
+    showView('tracking')
+  } else {
+    populateIdleView(status.user)
+    showView('idle')
+  }
+})()
+</script>
+</body>
+</html>

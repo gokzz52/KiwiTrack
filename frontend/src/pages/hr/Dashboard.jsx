@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import api from '../../api/axios'
 import LoadingSpinner from '../../components/LoadingSpinner'
 
+// ── Stat card (unchanged) ─────────────────────────────────────────────────────
 function StatCard({ label, value, sub, valueColor = 'var(--text-primary)', iconBg, icon, to }) {
   const content = (
     <div className="card-hover group cursor-pointer">
@@ -25,6 +26,221 @@ function StatCard({ label, value, sub, valueColor = 'var(--text-primary)', iconB
   return to ? <Link to={to}>{content}</Link> : content
 }
 
+// ── Activity helpers ──────────────────────────────────────────────────────────
+function fmtDuration(seconds) {
+  if (!seconds) return '0h 0m'
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return `${h}h ${String(m).padStart(2, '0')}m`
+}
+
+function fmtTime12(hhmm) {
+  if (!hhmm) return '–'
+  const [h, m] = hhmm.split(':').map(Number)
+  const suffix = h >= 12 ? 'PM' : 'AM'
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${suffix}`
+}
+
+function timeAgo(isoTs) {
+  if (!isoTs) return 'Never'
+  const diff = Math.floor((Date.now() - new Date(isoTs).getTime()) / 1000)
+  if (diff < 10)  return 'Just now'
+  if (diff < 60)  return `${diff}s ago`
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
+  return `${Math.floor(diff / 3600)}h ago`
+}
+
+// ── Status badge ──────────────────────────────────────────────────────────────
+function StatusBadge({ status }) {
+  const cfg = {
+    ACTIVE:  { bg: '#ECFDF5', color: '#059669', dot: '#10B981', label: 'Active' },
+    IDLE:    { bg: '#FFFBEB', color: '#D97706', dot: '#F59E0B', label: 'Idle'   },
+    OFFLINE: { bg: 'var(--bg-surface-2)', color: 'var(--text-muted)', dot: '#6B7A99', label: 'Offline' },
+  }[status] ?? { bg: 'var(--bg-surface-2)', color: 'var(--text-muted)', dot: '#6B7A99', label: status }
+
+  return (
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+      style={{ background: cfg.bg, color: cfg.color }}>
+      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+        style={{ background: cfg.dot, animation: status === 'ACTIVE' ? 'pulse 2s infinite' : 'none' }} />
+      {cfg.label}
+    </span>
+  )
+}
+
+// ── Activity Monitoring section ───────────────────────────────────────────────
+const LIVE_POLL_MS = 30_000   // match heartbeat interval
+
+function ActivityMonitor() {
+  const [rows,        setRows]        = useState([])
+  const [loading,     setLoading]     = useState(true)
+  const [lastUpdated, setLastUpdated] = useState(null)
+  const [, forceRender]               = useState(0)   // for timeAgo re-renders
+  const intervalRef = useRef(null)
+  const tickRef     = useRef(null)
+
+  const fetchLive = useCallback(async () => {
+    try {
+      const res = await api.get('/activity/hr/live')
+      setRows(res.data)
+      setLastUpdated(new Date())
+    } catch {
+      // Silently ignore — stale data is acceptable; don't toast on every poll
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchLive()
+    intervalRef.current = setInterval(fetchLive, LIVE_POLL_MS)
+    // Re-render every 10 s so timeAgo labels stay fresh without refetching
+    tickRef.current = setInterval(() => forceRender(n => n + 1), 10_000)
+    return () => {
+      clearInterval(intervalRef.current)
+      clearInterval(tickRef.current)
+    }
+  }, [fetchLive])
+
+  const activeCnt  = rows.filter(r => r.status === 'ACTIVE').length
+  const idleCnt    = rows.filter(r => r.status === 'IDLE').length
+  const offlineCnt = rows.filter(r => r.status === 'OFFLINE').length
+
+  return (
+    <div className="card">
+      {/* ── Header ── */}
+      <div className="accent-bar mb-5">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h3 className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Activity Monitoring
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Real-time desktop agent status · auto-refreshes every 30 s
+            </p>
+          </div>
+          {/* Summary pills */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+              style={{ background: '#ECFDF5', color: '#059669' }}>
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#10B981' }} />
+              {activeCnt} Active
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+              style={{ background: '#FFFBEB', color: '#D97706' }}>
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#F59E0B' }} />
+              {idleCnt} Idle
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+              style={{ background: 'var(--bg-surface)', color: 'var(--text-muted)', border: '1px solid var(--border-light)' }}>
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#6B7A99' }} />
+              {offlineCnt} Offline
+            </span>
+            {lastUpdated && (
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Updated {timeAgo(lastUpdated)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Table ── */}
+      {loading ? (
+        <div className="py-8 flex justify-center"><LoadingSpinner /></div>
+      ) : rows.length === 0 ? (
+        <div className="py-10 text-center">
+          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+            No employees are checked in right now.
+          </p>
+          <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+            This section shows activity data once employees check in and start the desktop agent.
+          </p>
+        </div>
+      ) : (
+        <div className="table-wrapper">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Status</th>
+                <th>Check-In</th>
+                <th>Session</th>
+                <th>Active</th>
+                <th>Idle</th>
+                <th>Last Activity</th>
+                <th>Agent</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(row => (
+                <tr key={row.userId}>
+                  {/* Employee */}
+                  <td>
+                    <div className="font-medium text-sm" style={{ color: 'var(--text-primary)' }}>
+                      {row.name}
+                    </div>
+                    <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {row.employeeId}{row.department ? ` · ${row.department}` : ''}
+                    </div>
+                  </td>
+
+                  {/* Activity status */}
+                  <td><StatusBadge status={row.status} /></td>
+
+                  {/* Check-in time */}
+                  <td className="text-sm">{fmtTime12(row.checkIn)}</td>
+
+                  {/* Session duration */}
+                  <td className="text-sm">{fmtDuration(row.totalWorkingMins * 60)}</td>
+
+                  {/* Active time */}
+                  <td>
+                    <span className="text-sm font-medium" style={{ color: '#059669' }}>
+                      {fmtDuration(row.activeSeconds)}
+                    </span>
+                  </td>
+
+                  {/* Idle time */}
+                  <td>
+                    <span className="text-sm" style={{
+                      color: row.idleSeconds > 1800 ? '#DC2626' : row.idleSeconds > 600 ? '#D97706' : 'var(--text-secondary)',
+                    }}>
+                      {fmtDuration(row.idleSeconds)}
+                    </span>
+                  </td>
+
+                  {/* Last activity */}
+                  <td className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    {timeAgo(row.lastActivityAt)}
+                  </td>
+
+                  {/* Agent status */}
+                  <td>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium"
+                      style={{ color: row.agentStatus === 'Connected' ? '#059669' : 'var(--text-muted)' }}>
+                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+                        style={{ background: row.agentStatus === 'Connected' ? '#10B981' : '#6B7A99' }} />
+                      {row.agentStatus}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* ── Footer note ── */}
+      <p className="text-xs mt-4" style={{ color: 'var(--text-muted)' }}>
+        Agent status is determined by heartbeat recency (offline if no heartbeat in 90 s).
+        Only keyboard/mouse event counts are collected — no keystrokes, coordinates, or content.
+      </p>
+    </div>
+  )
+}
+
+// ── Main HR Dashboard ─────────────────────────────────────────────────────────
 export default function HRDashboard() {
   const [stats,   setStats]   = useState(null)
   const [loading, setLoading] = useState(true)
@@ -38,10 +254,10 @@ export default function HRDashboard() {
 
   if (loading) return <LoadingSpinner />
 
-  const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-  const pct   = stats.attendance_pct
+  const today        = new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+  const pct          = stats.attendance_pct
   const circumference = 2 * Math.PI * 54
-  const dash  = (pct / 100) * circumference
+  const dash         = (pct / 100) * circumference
 
   return (
     <div className="space-y-6 max-w-6xl">
@@ -122,6 +338,9 @@ export default function HRDashboard() {
           ))}
         </div>
       </div>
+
+      {/* ── Activity Monitoring ── */}
+      <ActivityMonitor />
     </div>
   )
 }

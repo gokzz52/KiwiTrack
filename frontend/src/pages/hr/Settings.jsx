@@ -55,9 +55,10 @@ function SaveBar({ saving, onSave, dirty }) {
 }
 
 // ── Tab definitions ───────────────────────────────────────────────────────────
+// Note: Verification Checks tab has been removed — the schedule is fixed by the
+// backend (2 random checks per session window, 10:00–13:00 and 14:30–18:30).
 const TABS = [
   { id: 'attendance',    label: 'Attendance Rules' },
-  { id: 'verification',  label: 'Verification Checks' },
   { id: 'leave',         label: 'Leave & Permissions' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'company',       label: 'Company Profile' },
@@ -160,125 +161,6 @@ function TabAttendance({ settings, onChange }) {
   )
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// TAB: Verification Checks
-// ═══════════════════════════════════════════════════════════════════════════════
-function TabVerification({ settings, onChange }) {
-  return (
-    <div>
-      <SectionTitle>Random Verification Checkout</SectionTitle>
-
-      <SettingRow label="Enable verification checks"
-        hint="Globally enable or disable random verification checkouts for all employees">
-        <Toggle
-          value={settings.verification_enabled === '1' || settings.verification_enabled === 1}
-          onChange={v => onChange('verification_enabled', v ? '1' : '0')}
-          label="Enable verification checks"
-        />
-      </SettingRow>
-
-      {/* ── Session Windows ─────────────────────────────────────────────── */}
-      <div className="py-4" style={{ borderBottom: '1px solid var(--border-light)' }}>
-        <p className="text-sm font-medium mb-0.5" style={{ color: 'var(--text-primary)' }}>
-          Session windows
-        </p>
-        <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>
-          Verification triggers are only scheduled when employees check in during these
-          time windows. Set them to match your actual working hours.
-        </p>
-
-        {/* Session 1 */}
-        <div className="mb-4">
-          <p className="text-xs font-semibold mb-2 uppercase tracking-wide"
-            style={{ color: 'var(--text-muted)' }}>Session 1</p>
-          <div className="flex items-center gap-3">
-            <div className="flex-1">
-              <label className="label text-xs">Start</label>
-              <input type="time" className="input"
-                value={settings.verification_session1_start || '10:00'}
-                onChange={e => onChange('verification_session1_start', e.target.value)} />
-            </div>
-            <span className="text-xs mt-4 flex-shrink-0" style={{ color: 'var(--text-muted)' }}>to</span>
-            <div className="flex-1">
-              <label className="label text-xs">End</label>
-              <input type="time" className="input"
-                value={settings.verification_session1_end || '13:00'}
-                onChange={e => onChange('verification_session1_end', e.target.value)} />
-            </div>
-          </div>
-        </div>
-
-        {/* Session 2 */}
-        <div>
-          <p className="text-xs font-semibold mb-2 uppercase tracking-wide"
-            style={{ color: 'var(--text-muted)' }}>Session 2</p>
-          <div className="flex items-center gap-3">
-            <div className="flex-1">
-              <label className="label text-xs">Start</label>
-              <input type="time" className="input"
-                value={settings.verification_session2_start || '14:30'}
-                onChange={e => onChange('verification_session2_start', e.target.value)} />
-            </div>
-            <span className="text-xs mt-4 flex-shrink-0" style={{ color: 'var(--text-muted)' }}>to</span>
-            <div className="flex-1">
-              <label className="label text-xs">End</label>
-              <input type="time" className="input"
-                value={settings.verification_session2_end || '18:30'}
-                onChange={e => onChange('verification_session2_end', e.target.value)} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <SettingRow label="Checks per session"
-        hint="Number of random verification checkouts per work session (Session 1 & 2)">
-        <input type="number" min="1" max="5" className="input"
-          value={settings.verification_checks_per_session || '2'}
-          onChange={e => onChange('verification_checks_per_session', e.target.value)} />
-      </SettingRow>
-
-      <SettingRow label="Minimum gap between checks"
-        hint="Minimum minutes between two verification triggers in the same session">
-        <div className="flex items-center gap-2">
-          <input type="number" min="1" max="120" className="input"
-            value={settings.verification_min_gap_minutes || '30'}
-            onChange={e => onChange('verification_min_gap_minutes', e.target.value)} />
-          <span className="text-xs flex-shrink-0" style={{ color: 'var(--text-muted)' }}>mins</span>
-        </div>
-      </SettingRow>
-
-      <SettingRow label="Response grace period"
-        hint="Minutes the employee has to click Check In before it's marked No Response">
-        <div className="flex items-center gap-2">
-          <input type="number" min="1" max="30" className="input"
-            value={settings.verification_grace_period_minutes || '5'}
-            onChange={e => onChange('verification_grace_period_minutes', e.target.value)} />
-          <span className="text-xs flex-shrink-0" style={{ color: 'var(--text-muted)' }}>mins</span>
-        </div>
-      </SettingRow>
-
-      <SettingRow label="Exclude window at session start"
-        hint="Don't trigger verification within the first N minutes of a session">
-        <div className="flex items-center gap-2">
-          <input type="number" min="0" max="60" className="input"
-            value={settings.verification_exclude_start_minutes || '15'}
-            onChange={e => onChange('verification_exclude_start_minutes', e.target.value)} />
-          <span className="text-xs flex-shrink-0" style={{ color: 'var(--text-muted)' }}>mins</span>
-        </div>
-      </SettingRow>
-
-      <SettingRow label="Exclude window at session end"
-        hint="Don't trigger verification within the last N minutes of a session">
-        <div className="flex items-center gap-2">
-          <input type="number" min="0" max="60" className="input"
-            value={settings.verification_exclude_end_minutes || '15'}
-            onChange={e => onChange('verification_exclude_end_minutes', e.target.value)} />
-          <span className="text-xs flex-shrink-0" style={{ color: 'var(--text-muted)' }}>mins</span>
-        </div>
-      </SettingRow>
-    </div>
-  )
-}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TAB: Leave & Permissions
@@ -927,9 +809,6 @@ export default function HRSettings() {
       <div className="card relative">
         {activeTab === 'attendance' && (
           <TabAttendance settings={settings} onChange={handleChange} />
-        )}
-        {activeTab === 'verification' && (
-          <TabVerification settings={settings} onChange={handleChange} />
         )}
         {activeTab === 'leave' && (
           <TabLeave settings={settings} onChange={handleChange} />

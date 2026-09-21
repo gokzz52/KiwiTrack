@@ -1,42 +1,35 @@
 /**
  * verificationHelper.js
  *
- * Shared scheduling logic called from attendance check-in.
- * Kept in a separate file to avoid circular require between
- * attendance.js and verification.js.
+ * Fixed Random Verification Schedule — server-side, no admin configuration.
  *
- * ── What changed ─────────────────────────────────────────────────────────────
- *  • Session windows are now read from company_settings (keys:
- *    verification_session1_start / _end, verification_session2_start / _end)
- *    instead of being hardcoded. The old hardcoded values are the fallback
- *    defaults so existing installs that haven't run migrate_v5 still work.
- *  • getSessionWindows() is an async helper that reads the DB once per call.
- *  • scheduleVerification() now also checks verification_enabled and skips
- *    scheduling if it is '0'.
+ * Schedule (IST, every working day):
+ *   Morning  : 10:00 – 13:00  →  exactly 2 random checks
+ *   Afternoon: 14:30 – 18:30  →  exactly 2 random checks
+ *
+ * Rules:
+ *   • Exactly 2 checks per window (4 total per day)
+ *   • Minimum 30-minute gap between any two checks in the same window
+ *   • Times are randomised per (userId, date, session) — different every day
+ *   • Schedule is generated once per session; idempotent (safe to call on every check-in)
+ *   • Only fires when the employee has an active attendance session
+ *   • Grace period to respond: 5 minutes
  */
 
 const db = require('../db/database')
 
-// ── Hardcoded fallbacks (used if DB rows are missing) ─────────────────────────
-const DEFAULT_WINDOWS = [
-  { session: 1, start: '10:00', end: '13:00' },
-  { session: 2, start: '14:30', end: '18:30' },
-]
-
-const SETTING_DEFAULTS = {
-  verification_enabled:                '1',
-  verification_checks_per_session:     '2',
-  verification_min_gap_minutes:        '30',
-  verification_grace_period_minutes:   '5',
-  verification_exclude_start_minutes:  '15',
-  verification_exclude_end_minutes:    '15',
-  verification_session1_start:         '10:00',
-  verification_session1_end:           '13:00',
-  verification_session2_start:         '14:30',
-  verification_session2_end:           '18:30',
+// ── Fixed configuration (not configurable by admin) ───────────────────────────
+const FIXED_CONFIG = {
+  checksPerSession:   2,
+  minGapMinutes:      30,
+  gracePeriodMinutes: 5,
+  sessionWindows: [
+    { session: 1, startMins: 10 * 60,           endMins: 13 * 60 },        // 10:00–13:00
+    { session: 2, startMins: 14 * 60 + 30,      endMins: 18 * 60 + 30 },   // 14:30–18:30
+  ],
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ── Pure helpers ──────────────────────────────────────────────────────────────
 function hhmmToMins(t) {
   if (!t) return 0
   const [h, m] = t.slice(0, 5).split(':').map(Number)
@@ -47,6 +40,7 @@ function minsToHHMM(m) {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 }
 
+/** Deterministic PRNG (mulberry32) seeded by a string. */
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = seed + 0x6D2B79F5 | 0
@@ -57,82 +51,19 @@ function mulberry32(seed) {
 }
 
 /**
- * Load all verification-related settings from DB.
- * Returns a plain object with both numeric settings AND the session window
- * definitions as { session, startMins, endMins } array.
- */
-async function getVerificationSettings() {
-  try {
-    const rows = await db.allAsync('SELECT key, value FROM company_settings')
-    const map  = { ...SETTING_DEFAULTS }
-    rows.forEach(r => { map[r.key] = r.value })
-
-    const sessionWindows = [
-      {
-        session:    1,
-        startMins:  hhmmToMins(map.verification_session1_start),
-        endMins:    hhmmToMins(map.verification_session1_end),
-      },
-      {
-        session:    2,
-        startMins:  hhmmToMins(map.verification_session2_start),
-        endMins:    hhmmToMins(map.verification_session2_end),
-      },
-    ]
-
-    return {
-      enabled:            map.verification_enabled === '1',
-      checksPerSession:   parseInt(map.verification_checks_per_session,    10),
-      minGapMinutes:      parseInt(map.verification_min_gap_minutes,       10),
-      gracePeriodMinutes: parseInt(map.verification_grace_period_minutes,  10),
-      excludeStart:       parseInt(map.verification_exclude_start_minutes, 10),
-      excludeEnd:         parseInt(map.verification_exclude_end_minutes,   10),
-      sessionWindows,
-    }
-  } catch {
-    return {
-      enabled:            true,
-      checksPerSession:   2,
-      minGapMinutes:      30,
-      gracePeriodMinutes: 5,
-      excludeStart:       15,
-      excludeEnd:         15,
-      sessionWindows: DEFAULT_WINDOWS.map(w => ({
-        session:   w.session,
-        startMins: hhmmToMins(w.start),
-        endMins:   hhmmToMins(w.end),
-      })),
-    }
-  }
-}
-
-/**
- * generateTriggerTimes(window, settings, userId, dateStr, sessionNum)
+ * generateTriggerTimes(window, userId, dateStr, sessionNum)
  *
- * Generates N random trigger times within the usable portion of the window
- * (after excludeStart buffer, before excludeEnd buffer) with a minimum gap
- * of minGapMinutes between any two, using a deterministic per-employee seed.
+ * Returns exactly FIXED_CONFIG.checksPerSession times (as HH:MM strings)
+ * distributed randomly within the window, with at least minGapMinutes between them.
+ * Uses a deterministic PRNG so the same (userId, date, session) always yields
+ * the same two times — guarantees they are persisted only once.
  */
-function generateTriggerTimes(window, settings, userId, dateStr, sessionNum) {
-  const { checksPerSession, minGapMinutes, excludeStart, excludeEnd } = settings
+function generateTriggerTimes(window, userId, dateStr, sessionNum) {
+  const { checksPerSession, minGapMinutes } = FIXED_CONFIG
+  const lo = window.startMins + 15   // 15-min buffer at session start
+  const hi = window.endMins   - 15   // 15-min buffer at session end
 
-  const lo = window.startMins + excludeStart
-  const hi = window.endMins   - excludeEnd
-
-  // Guard: window too narrow to fit checks with the required gap
-  if (hi <= lo) {
-    // Completely degenerate window — place a single check at the midpoint
-    return [minsToHHMM(Math.floor((window.startMins + window.endMins) / 2))]
-  }
-
-  if (hi - lo < minGapMinutes * (checksPerSession - 1)) {
-    // Window is usable but too narrow for the gap constraint — use evenly spaced
-    const slots = checksPerSession + 1
-    const step  = Math.floor((hi - lo) / slots)
-    return Array.from({ length: checksPerSession }, (_, i) => minsToHHMM(lo + step * (i + 1)))
-  }
-
-  // Deterministic seed unique per employee/date/session
+  // Seed unique per employee + date + session
   const seedStr = `${userId}-${dateStr}-${sessionNum}`
   let   seedNum = 0
   for (let i = 0; i < seedStr.length; i++) {
@@ -142,11 +73,18 @@ function generateTriggerTimes(window, settings, userId, dateStr, sessionNum) {
 
   const times    = []
   let   attempts = 0
-  while (times.length < checksPerSession && attempts < 1000) {
+  while (times.length < checksPerSession && attempts < 2000) {
     attempts++
     const candidate = lo + Math.floor(rand() * (hi - lo + 1))
     const tooClose  = times.some(t => Math.abs(t - candidate) < minGapMinutes)
     if (!tooClose) times.push(candidate)
+  }
+
+  // Fallback: if random placement failed (very narrow window), space evenly
+  if (times.length < checksPerSession) {
+    times.length = 0
+    const step = Math.floor((hi - lo) / (checksPerSession + 1))
+    for (let i = 1; i <= checksPerSession; i++) times.push(lo + step * i)
   }
 
   return times.sort((a, b) => a - b).map(minsToHHMM)
@@ -155,46 +93,56 @@ function generateTriggerTimes(window, settings, userId, dateStr, sessionNum) {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**
+ * getVerificationSettings()
+ *
+ * Returns the fixed config. Kept for backward compatibility with verification.js
+ * which imports this to get gracePeriodMinutes.
+ */
+function getVerificationSettings() {
+  return Promise.resolve({
+    enabled:            true,
+    checksPerSession:   FIXED_CONFIG.checksPerSession,
+    minGapMinutes:      FIXED_CONFIG.minGapMinutes,
+    gracePeriodMinutes: FIXED_CONFIG.gracePeriodMinutes,
+    sessionWindows:     FIXED_CONFIG.sessionWindows,
+  })
+}
+
+/**
  * scheduleVerification(userId, date, currentTimeHHMM)
  *
- * Called on every employee check-in (from attendance.js).
- * Reads the current session windows from DB, finds which window the check-in
- * falls into, and inserts trigger rows if not already scheduled.
+ * Called on every employee check-in from attendance.js.
+ * Finds which window the check-in falls inside (or schedules BOTH windows if
+ * the check-in happens before the first window starts), inserts trigger rows.
  * Idempotent — safe to call on every check-in.
  *
- * Silently skips if:
- *  • verification_enabled = '0'
- *  • check-in time doesn't fall inside any session window
- *  • triggers already exist for this session today
+ * Also schedules any future windows for the day so that an early check-in
+ * still gets afternoon verification.
  */
 async function scheduleVerification(userId, date, currentTimeHHMM) {
-  const settings = await getVerificationSettings()
-
-  // Master toggle
-  if (!settings.enabled) return
-
   const nowMins = hhmmToMins(currentTimeHHMM)
-  const window  = settings.sessionWindows.find(
-    w => nowMins >= w.startMins && nowMins < w.endMins
-  )
-  if (!window) return  // check-in is outside any configured session window
 
-  // Idempotent: already scheduled for this session today
-  const existing = await db.getAsync(
-    `SELECT id FROM verification_checks WHERE user_id=? AND date=? AND session=?`,
-    [userId, date, window.session]
-  )
-  if (existing) return
+  for (const window of FIXED_CONFIG.sessionWindows) {
+    // Only schedule windows that haven't ended yet
+    if (nowMins >= window.endMins) continue
 
-  const times = generateTriggerTimes(window, settings, userId, date, window.session)
-
-  for (const t of times) {
-    await db.runAsync(
-      `INSERT INTO verification_checks (user_id, date, session, scheduled_time, status)
-       VALUES (?, ?, ?, ?, 'pending')`,
-      [userId, date, window.session, t]
+    // Idempotent: already scheduled for this window today?
+    const existing = await db.getAsync(
+      `SELECT id FROM verification_checks WHERE user_id=$1 AND date=$2 AND session=$3`,
+      [userId, date, window.session]
     )
+    if (existing) continue
+
+    const times = generateTriggerTimes(window, userId, date, window.session)
+
+    for (const t of times) {
+      await db.runAsync(
+        `INSERT INTO verification_checks (user_id, date, session, scheduled_time, status)
+         VALUES ($1, $2, $3, $4, 'pending')`,
+        [userId, date, window.session, t]
+      )
+    }
   }
 }
 
-module.exports = { scheduleVerification, getVerificationSettings }
+module.exports = { scheduleVerification, getVerificationSettings, FIXED_CONFIG }

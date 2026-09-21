@@ -49,6 +49,7 @@ app.use('/api/payslip',       require('./routes/payslip'))
 app.use('/api/hr',            require('./routes/hr'))
 app.use('/api/settings',      require('./routes/settings'))
 app.use('/api/notifications', require('./routes/notifications'))
+app.use('/api/activity',     require('./routes/activity'))
 
 // Health
 app.get('/health', (req, res) => res.json({ status: 'ok', service: 'Attendance System API' }))
