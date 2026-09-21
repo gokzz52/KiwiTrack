@@ -69,7 +69,7 @@ function StatusBadge({ status }) {
 }
 
 // ── Activity Monitoring section ───────────────────────────────────────────────
-const LIVE_POLL_MS = 30_000   // match heartbeat interval
+const LIVE_POLL_MS = 60_000   // match 1-minute heartbeat interval
 
 function ActivityMonitor() {
   const [rows,        setRows]        = useState([])
@@ -233,7 +233,7 @@ function ActivityMonitor() {
 
       {/* ── Footer note ── */}
       <p className="text-xs mt-4" style={{ color: 'var(--text-muted)' }}>
-        Agent status is determined by heartbeat recency (offline if no heartbeat in 90 s).
+        Agent status is determined by heartbeat recency (offline if no heartbeat in 3 min).
         Only keyboard/mouse event counts are collected — no keystrokes, coordinates, or content.
       </p>
     </div>

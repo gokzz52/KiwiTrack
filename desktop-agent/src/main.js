@@ -34,9 +34,9 @@ const store = new Store({
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const API_BASE           = store.get('apiBase', 'https://api.kiwicloudtech.co.in/api')
-const HEARTBEAT_MS       = 30_000        // 30 seconds
+const HEARTBEAT_MS       = 60_000        // 1 minute
 const IDLE_THRESHOLD_MS  = 5 * 60 * 1000 // 5 minutes
-const ATTENDANCE_POLL_MS = 30_000        // poll attendance state every 30 s
+const ATTENDANCE_POLL_MS = 60_000        // poll attendance state every 1 min
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let tray              = null
@@ -136,7 +136,7 @@ async function sendHeartbeat() {
   activity.scroll   = 0
 
   // Compute active vs idle seconds for this interval
-  const intervalSecs  = HEARTBEAT_MS / 1000
+  const intervalSecs  = HEARTBEAT_MS / 1000  // 60 seconds
   const hasActivity   = (snapshot.keyboard + snapshot.mouse + snapshot.click + snapshot.scroll) > 0
   const activeSeconds = hasActivity ? intervalSecs : 0
   const idleSeconds   = hasActivity ? 0            : intervalSecs

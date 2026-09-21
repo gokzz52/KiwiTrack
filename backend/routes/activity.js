@@ -178,7 +178,7 @@ router.get('/status', auth, async (req, res) => {
     if (!row) return res.json({ status: 'OFFLINE', agentConnected: false })
 
     // If no heartbeat in last 90 seconds, agent is offline
-    const agentConnected = secondsSince(row.last_heartbeat_at) < 90
+    const agentConnected = secondsSince(row.last_heartbeat_at) < 180  // 3x heartbeat interval
     const effectiveStatus = agentConnected ? row.status : 'OFFLINE'
 
     res.json({ ...row, status: effectiveStatus, agentConnected })
@@ -227,7 +227,7 @@ router.get('/hr/live', auth, requireHR, async (req, res) => {
     const now = Date.now()
     const result = employees.map(emp => {
       const act = activityMap[emp.id]
-      const agentConnected = act ? secondsSince(act.last_heartbeat_at) < 90 : false
+      const agentConnected = act ? secondsSince(act.last_heartbeat_at) < 180 : false
       const status = act
         ? (agentConnected ? act.status : 'OFFLINE')
         : 'OFFLINE'
