@@ -32,16 +32,18 @@ const store = new Store({
   encryptionKey:  'kt-agent-enc-key-2026',  // obfuscation; proper keychain in prod
 })
 
-// ── Configuration ─────────────────────────────────────────────────────────────
-const API_BASE          = store.get('apiBase', 'https://api.kiwicloudtech.co.in/api')
-const HEARTBEAT_MS      = 30_000   // 30 seconds
-const IDLE_THRESHOLD_MS = 5 * 60 * 1000  // 5 minutes
+// ── Constants ─────────────────────────────────────────────────────────────────
+const API_BASE           = store.get('apiBase', 'https://api.kiwicloudtech.co.in/api')
+const HEARTBEAT_MS       = 30_000        // 30 seconds
+const IDLE_THRESHOLD_MS  = 5 * 60 * 1000 // 5 minutes
+const ATTENDANCE_POLL_MS = 30_000        // poll attendance state every 30 s
 
 // ── State ─────────────────────────────────────────────────────────────────────
-let tray           = null
-let mainWindow     = null
-let heartbeatTimer = null
-let retryDelay     = 5000   // starts at 5 s, doubles on failure, caps at 5 min
+let tray              = null
+let mainWindow        = null
+let heartbeatTimer    = null
+let attendancePollTimer = null   // watches for check-in / check-out from web app
+let retryDelay        = 5000   // starts at 5 s, doubles on failure, caps at 5 min
 
 // Activity counters (reset each heartbeat interval)
 const activity = {
@@ -55,29 +57,30 @@ let lastActivityAt = null  // Date of last input event
 let currentStatus  = 'IDLE'
 let isTracking     = false // only true when user is checked in
 
-// ── iohook (system-wide input monitoring) ─────────────────────────────────────
-let ioHook = null
+// ── uiohook-napi (system-wide input monitoring) ───────────────────────────────
+let uioHook = null
 
 function initIOHook() {
   try {
-    ioHook = require('iohook')
+    const { UiohookKey, uIOhook } = require('uiohook-napi')
+    uioHook = uIOhook
 
     // Keydown: increment counter only — key value intentionally discarded
-    ioHook.on('keydown', () => {
+    uioHook.on('keydown', () => {
       if (!isTracking) return
       activity.keyboard++
       markActivity()
     })
 
     // Mouse move: increment counter only — coordinates intentionally discarded
-    ioHook.on('mousemove', () => {
+    uioHook.on('mousemove', () => {
       if (!isTracking) return
       activity.mouse++
       markActivity()
     })
 
     // Mouse click: count only
-    ioHook.on('mouseclick', () => {
+    uioHook.on('mousedown', () => {
       if (!isTracking) return
       activity.click++
       activity.mouse++
@@ -85,16 +88,16 @@ function initIOHook() {
     })
 
     // Scroll: count only
-    ioHook.on('mousewheel', () => {
+    uioHook.on('wheel', () => {
       if (!isTracking) return
       activity.scroll++
       markActivity()
     })
 
-    ioHook.start()
-    console.log('[KiwiTrack Agent] iohook started — monitoring system-wide input')
+    uioHook.start()
+    console.log('[KiwiTrack Agent] uiohook-napi started — monitoring system-wide input')
   } catch (err) {
-    console.warn('[KiwiTrack Agent] iohook unavailable:', err.message)
+    console.warn('[KiwiTrack Agent] uiohook-napi unavailable:', err.message)
     console.warn('[KiwiTrack Agent] Activity monitoring will still report heartbeats but cannot detect system-wide input.')
     // Agent still works — just won't count events
   }
@@ -175,11 +178,12 @@ async function sendHeartbeat() {
   }
 }
 
-function startTracking() {
+function startTracking(attendanceId) {
   if (isTracking) return
   isTracking     = true
   currentStatus  = 'ACTIVE'
   lastActivityAt = new Date()
+  if (attendanceId) store.set('attendanceId', attendanceId)
 
   clearInterval(heartbeatTimer)
   heartbeatTimer = setInterval(() => {
@@ -189,7 +193,7 @@ function startTracking() {
 
   updateTray()
   sendStatusToRenderer({ status: 'ACTIVE', isTracking: true })
-  console.log('[KiwiTrack Agent] Tracking started')
+  console.log('[KiwiTrack Agent] Tracking started (attendanceId:', store.get('attendanceId'), ')')
 }
 
 function stopTracking() {
@@ -198,8 +202,55 @@ function stopTracking() {
   clearInterval(heartbeatTimer)
   heartbeatTimer = null
   activity.keyboard = 0; activity.mouse = 0; activity.click = 0; activity.scroll = 0
+  store.delete('attendanceId')
   updateTray()
+  sendStatusToRenderer({ status: 'OFFLINE', isTracking: false })
   console.log('[KiwiTrack Agent] Tracking stopped')
+}
+
+// ── Auto attendance polling ───────────────────────────────────────────────────
+// Polls /attendance/today every 30s so the agent automatically:
+//   • Starts monitoring when employee checks in on the web app
+//   • Stops monitoring when employee checks out
+//   • Resumes the next day when employee checks in again
+async function pollAttendance() {
+  const token = store.get('token')
+  if (!token) return
+  try {
+    const res = await axios.get(`${API_BASE}/attendance/today`, {
+      headers: { Authorization: `Bearer ${token}` },
+      timeout: 8000,
+    })
+    const today      = res.data
+    const checkedIn  = today?.last_action === 'check_in' && today?.id
+
+    if (checkedIn && !isTracking) {
+      console.log('[KiwiTrack Agent] Check-in detected — starting tracking automatically')
+      startTracking(today.id)
+    } else if (!checkedIn && isTracking) {
+      console.log('[KiwiTrack Agent] Check-out detected — stopping tracking automatically')
+      stopTracking()
+    } else if (checkedIn && isTracking) {
+      store.set('attendanceId', today.id) // keep in sync
+    }
+  } catch (err) {
+    if (err.response?.status === 401) {
+      store.delete('token'); store.delete('attendanceId')
+      stopTracking(); stopAttendancePolling()
+      sendStatusToRenderer({ status: 'OFFLINE', reason: 'Session expired — please sign in again' })
+    }
+  }
+}
+
+function startAttendancePolling() {
+  pollAttendance()  // check immediately on login
+  clearInterval(attendancePollTimer)
+  attendancePollTimer = setInterval(pollAttendance, ATTENDANCE_POLL_MS)
+}
+
+function stopAttendancePolling() {
+  clearInterval(attendancePollTimer)
+  attendancePollTimer = null
 }
 
 // ── IPC from renderer ─────────────────────────────────────────────────────────
@@ -210,13 +261,20 @@ ipcMain.handle('clear-auth', () => {
   store.delete('attendanceId')
   store.delete('user')
   stopTracking()
+  stopAttendancePolling()
   return true
 })
 ipcMain.handle('start-tracking', (_e, { token, attendanceId, user }) => {
   store.set('token', token)
   store.set('attendanceId', attendanceId)
   store.set('user', user)
-  startTracking()
+  startTracking(attendanceId)
+  return true
+})
+ipcMain.handle('start-polling', (_e, { token, user }) => {
+  store.set('token', token)
+  store.set('user', user)
+  startAttendancePolling()
   return true
 })
 ipcMain.handle('stop-tracking', () => {
@@ -302,13 +360,13 @@ app.whenReady().then(() => {
   // Resume tracking if was tracking before restart
   const savedToken        = store.get('token')
   const savedAttendanceId = store.get('attendanceId')
-  if (savedToken && savedAttendanceId) {
-    // Validate token is still good before auto-starting
+  if (savedToken) {
+    // Validate token is still good, then start attendance polling
     axios.get(`${API_BASE}/auth/me`, {
       headers: { Authorization: `Bearer ${savedToken}` },
       timeout: 8000,
     })
-    .then(() => startTracking())
+    .then(() => startAttendancePolling())   // polling will auto-start tracking if checked in
     .catch(() => {
       store.delete('token')
       store.delete('attendanceId')
@@ -319,7 +377,7 @@ app.whenReady().then(() => {
 app.on('second-instance', () => { mainWindow?.show() })
 
 app.on('before-quit', () => {
-  if (ioHook) { try { ioHook.stop() } catch {} }
+  if (uioHook) { try { uioHook.stop() } catch {} }
 })
 
 // Prevent default quit behaviour — let tray manage lifecycle

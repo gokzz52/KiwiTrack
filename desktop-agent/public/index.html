@@ -339,7 +339,10 @@ $('btn-login').addEventListener('click', async () => {
     await window.ktAgent.set('token', data.token)
     await window.ktAgent.set('user', data.user)
 
-    // Check if already checked in today — if so, start tracking immediately
+    // Start attendance polling — agent will auto-start/stop based on check-in state
+    await window.ktAgent.startPolling(data.token, data.user)
+
+    // Show correct view based on current attendance state
     const todayRes = await fetch(`${API}/attendance/today`, {
       headers: { Authorization: `Bearer ${data.token}` },
     })
@@ -409,9 +412,21 @@ function updateStatsUI() {
 }
 
 // ── Status updates from main process ──────────────────────────────────────
-const removeListener = window.ktAgent.onStatusUpdate(data => {
+const removeListener = window.ktAgent.onStatusUpdate(async data => {
   if (data.status)        setTrackingStatus(data.status)
   if (data.lastHeartbeat) $('last-heartbeat').textContent = `Last heartbeat: ${fmtTime(data.lastHeartbeat)}`
+
+  // Auto-switch views when attendance polling detects check-in / check-out
+  if (data.isTracking === true) {
+    const user = await window.ktAgent.get('user')
+    populateTrackingView(user)
+    showView('tracking')
+  }
+  if (data.isTracking === false) {
+    const user = await window.ktAgent.get('user')
+    if (user) { populateIdleView(user); showView('idle') }
+    else       { showView('login') }
+  }
 
   if (typeof data.agentConnected === 'boolean') {
     const pill = $('agent-conn-pill')

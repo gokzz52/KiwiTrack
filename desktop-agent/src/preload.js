@@ -13,9 +13,10 @@ contextBridge.exposeInMainWorld('ktAgent', {
   clearAuth:    ()            => ipcRenderer.invoke('clear-auth'),
 
   // Tracking control
-  startTracking: (data)       => ipcRenderer.invoke('start-tracking', data),
-  stopTracking:  ()           => ipcRenderer.invoke('stop-tracking'),
-  getStatus:     ()           => ipcRenderer.invoke('get-status'),
+  startPolling:  (token, user) => ipcRenderer.invoke('start-polling', { token, user }),
+  startTracking: (data)        => ipcRenderer.invoke('start-tracking', data),
+  stopTracking:  ()            => ipcRenderer.invoke('stop-tracking'),
+  getStatus:     ()            => ipcRenderer.invoke('get-status'),
 
   // Misc
   openBrowser:  (url)         => ipcRenderer.invoke('open-browser', url),
