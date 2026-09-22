@@ -467,6 +467,9 @@ const removeListener = window.ktAgent.onStatusUpdate(async data => {
     return
   }
 
+  // Always start polling on load if logged in — auto-detects check-in/out
+  await window.ktAgent.startPolling(null, status.user)
+
   if (status.isTracking) {
     populateTrackingView(status.user)
     setTrackingStatus(status.status || 'ACTIVE')

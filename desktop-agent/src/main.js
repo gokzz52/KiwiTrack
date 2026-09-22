@@ -272,8 +272,8 @@ ipcMain.handle('start-tracking', (_e, { token, attendanceId, user }) => {
   return true
 })
 ipcMain.handle('start-polling', (_e, { token, user }) => {
-  store.set('token', token)
-  store.set('user', user)
+  if (token) store.set('token', token)
+  if (user)  store.set('user', user)
   startAttendancePolling()
   return true
 })
