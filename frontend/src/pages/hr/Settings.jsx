@@ -55,8 +55,7 @@ function SaveBar({ saving, onSave, dirty }) {
 }
 
 // ── Tab definitions ───────────────────────────────────────────────────────────
-// Note: Verification Checks tab has been removed — the schedule is fixed by the
-// backend (2 random checks per session window, 10:00–13:00 and 14:30–18:30).
+// Note: Verification Checks tab has been removed.
 const TABS = [
   { id: 'attendance',    label: 'Attendance Rules' },
   { id: 'leave',         label: 'Leave & Permissions' },
@@ -359,13 +358,6 @@ function TabNotifications({ settings, onChange }) {
           label="New permission request" />
       </SettingRow>
 
-      <SettingRow label="Verification — No Response flagged"
-        hint="Notify HR when an employee doesn't respond to a verification checkout">
-        <Toggle value={settings.notify_hr_verification_no_response === '1'}
-          onChange={v => onChange('notify_hr_verification_no_response', v ? '1' : '0')}
-          label="Verification no response" />
-      </SettingRow>
-
       <SettingRow label="Daily attendance summary email"
         hint="Send a summary of today's attendance at the configured time">
         <Toggle value={settings.notify_hr_daily_summary === '1'}
@@ -467,7 +459,7 @@ function TabCompany({ settings, onChange, departments, setDepartments, designati
       <div>
         <SectionTitle>Departments</SectionTitle>
         <p className="text-xs mb-4" style={{ color: 'var(--text-muted)' }}>
-          Manage the department list used when creating employees and filtering verification exclusions.
+          Manage the department list used when creating employees.
         </p>
 
         <div className="flex gap-2 mb-4">

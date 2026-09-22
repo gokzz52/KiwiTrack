@@ -1,29 +1,32 @@
-/**
- * preload.js — Context bridge between renderer and main process.
- * Exposes a minimal, typed API — never exposes raw ipcRenderer.
- */
 'use strict'
 
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('ktAgent', {
-  // Storage
-  get:          (key)         => ipcRenderer.invoke('get-stored', key),
-  set:          (key, value)  => ipcRenderer.invoke('set-stored', key, value),
-  clearAuth:    ()            => ipcRenderer.invoke('clear-auth'),
+  // Called once after login — stores token + starts polling
+  login:       (token, user) => ipcRenderer.invoke('login', { token, user }),
 
-  // Tracking control
-  startPolling:  (token, user) => ipcRenderer.invoke('start-polling', { token, user }),
-  startTracking: (data)        => ipcRenderer.invoke('start-tracking', data),
-  stopTracking:  ()            => ipcRenderer.invoke('stop-tracking'),
-  getStatus:     ()            => ipcRenderer.invoke('get-status'),
+  // Called on sign-out
+  logout:      ()            => ipcRenderer.invoke('logout'),
 
-  // Misc
-  openBrowser:  (url)         => ipcRenderer.invoke('open-browser', url),
+  // Called by renderer when DOM is ready — main process can now safely push messages
+  ready:       ()            => ipcRenderer.invoke('window-ready'),
 
-  // Status updates pushed from main
+  // Get authoritative current state from main process
+  getStatus:   ()            => ipcRenderer.invoke('get-status'),
+
+  // Persistent storage
+  get:         (key)         => ipcRenderer.invoke('get-stored', key),
+  set:         (key, val)    => ipcRenderer.invoke('set-stored', key, val),
+
+  // Open external URL
+  openBrowser: (url)         => ipcRenderer.invoke('open-browser', url),
+
+  // Push updates from main → renderer
   onStatusUpdate: (cb) => {
-    ipcRenderer.on('status-update', (_e, data) => cb(data))
-    return () => ipcRenderer.removeAllListeners('status-update')
+    const handler = (_e, data) => cb(data)
+    ipcRenderer.on('status-update', handler)
+    // Return a cleanup function
+    return () => ipcRenderer.removeListener('status-update', handler)
   },
 })

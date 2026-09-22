@@ -334,8 +334,6 @@ function TabNotifications() {
       hint: 'Email when your permission request is approved or rejected' },
     { key: 'payslip_available',         label: 'Payslip available',
       hint: 'Email when a new payslip is uploaded for you' },
-    { key: 'verification_reminders',    label: 'Verification check reminders',
-      hint: 'In-app alerts for upcoming verification windows' },
     { key: 'notification_sound',        label: 'Notification sound',
       hint: 'Play a sound for in-app notifications' },
   ]

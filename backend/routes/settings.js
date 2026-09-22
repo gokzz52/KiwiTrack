@@ -376,13 +376,11 @@ router.get('/employee/notifications', auth, async (req, res) => {
       [req.user.id]
     )
     if (!prefs) {
-      // Return defaults without inserting yet
       prefs = {
         user_id:                   req.user.id,
         leave_status_updates:      1,
         permission_status_updates: 1,
         payslip_available:         1,
-        verification_reminders:    1,
         notification_sound:        1,
       }
     }
@@ -399,26 +397,23 @@ router.put('/employee/notifications', auth, async (req, res) => {
       leave_status_updates      = 1,
       permission_status_updates = 1,
       payslip_available         = 1,
-      verification_reminders    = 1,
       notification_sound        = 1,
     } = req.body
 
     await db.runAsync(
       `INSERT INTO user_notification_prefs
          (user_id, leave_status_updates, permission_status_updates,
-          payslip_available, verification_reminders, notification_sound)
-       VALUES (?,?,?,?,?,?)
+          payslip_available, notification_sound)
+       VALUES (?,?,?,?,?)
        ON CONFLICT(user_id) DO UPDATE SET
          leave_status_updates      = EXCLUDED.leave_status_updates,
          permission_status_updates = EXCLUDED.permission_status_updates,
          payslip_available         = EXCLUDED.payslip_available,
-         verification_reminders    = EXCLUDED.verification_reminders,
          notification_sound        = EXCLUDED.notification_sound`,
       [req.user.id,
        leave_status_updates ? 1 : 0,
        permission_status_updates ? 1 : 0,
        payslip_available ? 1 : 0,
-       verification_reminders ? 1 : 0,
        notification_sound ? 1 : 0]
     )
 

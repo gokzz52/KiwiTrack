@@ -5,7 +5,6 @@ import { NotificationProvider } from './context/NotificationContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import Login from './pages/Login'
 import GoogleCallback from './pages/GoogleCallback'
-import VerificationModal from './components/VerificationModal'
 import { useAuth } from './context/AuthContext'
 // Employee pages
 import EmployeeLayout   from './components/EmployeeLayout'
@@ -45,8 +44,6 @@ export default function App() {
   return (
     <AuthProvider>
       <NotificationProvider>
-        {/* Single global instance — renders above every page/route */}
-        <VerificationModal />
       <Routes>
         {/* Public */}
         <Route path="/login" element={<Login />} />

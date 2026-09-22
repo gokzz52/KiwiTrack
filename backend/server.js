@@ -42,7 +42,6 @@ passport.deserializeUser((user, done) => done(null, user))
 // Routes
 app.use('/api/auth',          require('./routes/auth'))
 app.use('/api/attendance',    require('./routes/attendance'))
-app.use('/api/verification',  require('./routes/verification'))
 app.use('/api/leave',         require('./routes/leave'))
 app.use('/api/permission',    require('./routes/permission'))
 app.use('/api/payslip',       require('./routes/payslip'))

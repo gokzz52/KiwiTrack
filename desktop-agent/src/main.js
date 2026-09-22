@@ -1,124 +1,159 @@
-/**
- * KiwiTrack Desktop Agent — Main Process (Electron)
- *
- * Responsibilities:
- *   1. Show a small system-tray icon with status indicator
- *   2. Load the renderer (login + status UI) in a small window
- *   3. Use iohook to detect system-wide keyboard & mouse events
- *      — NEVER captures key content, coordinates, or text
- *      — Only counts: keystrokes, mouse moves, clicks, scrolls
- *   4. Aggregate counts in memory for 30-second intervals
- *   5. Send heartbeat POST to /api/activity/heartbeat every 30 s
- *   6. Detect IDLE (5 minutes of no input) and report status change
- *   7. Retry with exponential back-off on network failure
- *   8. Persist auth token + attendanceId in encrypted electron-store
- *
- * Privacy:
- *   - iohook keydown: only increments a counter, key value is discarded
- *   - mousemove: only increments a counter, x/y coordinates are discarded
- *   - No screenshots, no clipboard, no window titles captured
- */
-
 'use strict'
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell } = require('electron')
-const path   = require('path')
-const axios  = require('axios')
-const Store  = require('electron-store')
+/**
+ * KiwiTrack Desktop Agent — Main Process
+ *
+ * Root causes fixed in this version:
+ *   1. sendStatusToRenderer was firing before the window finished loading —
+ *      messages were dropped. Fix: renderer always calls getStatus() on load
+ *      to get the authoritative current state. Main never relies on pushed
+ *      messages for initial state.
+ *   2. Two competing polling loops (one from app startup via /auth/me,
+ *      one from renderer calling start-polling). Fix: ONE polling loop,
+ *      started ONCE from main process on startup. Renderer never starts
+ *      a second loop — it only calls getStatus().
+ *   3. stopTracking was deleting attendanceId from store, causing the
+ *      restart path to lose the session reference. Fix: don't delete
+ *      attendanceId on stopTracking — it gets refreshed on next pollAttendance.
+ *
+ * Privacy: only event COUNTS are collected — never key values, coordinates,
+ * screenshots, clipboard, or content of any kind.
+ */
 
-// ── Persistent encrypted storage ─────────────────────────────────────────────
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell } = require('electron')
+const path  = require('path')
+const axios = require('axios')
+const Store = require('electron-store')
+
+// ── Persistent store ──────────────────────────────────────────────────────────
 const store = new Store({
-  name:           'kiwitrack-agent',
-  encryptionKey:  'kt-agent-enc-key-2026',  // obfuscation; proper keychain in prod
+  name:          'kiwitrack-agent',
+  encryptionKey: 'kt-agent-enc-key-2026',
 })
 
 // ── Constants ─────────────────────────────────────────────────────────────────
-const API_BASE           = store.get('apiBase', 'https://api.kiwicloudtech.co.in/api')
-const HEARTBEAT_MS       = 60_000        // 1 minute
-const IDLE_THRESHOLD_MS  = 5 * 60 * 1000 // 5 minutes
-const ATTENDANCE_POLL_MS = 60_000        // poll attendance state every 1 min
+const API_BASE          = 'https://api.kiwicloudtech.co.in/api'
+const HEARTBEAT_MS      = 60_000       // 1 minute
+const IDLE_THRESHOLD_MS = 5 * 60_000  // 5 minutes
+const POLL_MS           = 60_000       // attendance poll interval
 
-// ── State ─────────────────────────────────────────────────────────────────────
-let tray              = null
-let mainWindow        = null
-let heartbeatTimer    = null
-let attendancePollTimer = null   // watches for check-in / check-out from web app
-let retryDelay        = 5000   // starts at 5 s, doubles on failure, caps at 5 min
+// ── Runtime state ─────────────────────────────────────────────────────────────
+let tray            = null
+let mainWindow      = null
+let heartbeatTimer  = null
+let pollTimer       = null
+let windowReady     = false  // true once renderer has fully loaded
 
-// Activity counters (reset each heartbeat interval)
-const activity = {
-  keyboard: 0,
-  mouse:    0,
-  click:    0,
-  scroll:   0,
-}
+// Activity counters — reset each heartbeat
+const counts = { keyboard: 0, mouse: 0, click: 0, scroll: 0 }
 
-let lastActivityAt = null  // Date of last input event
+let lastActivityAt = null
 let currentStatus  = 'IDLE'
-let isTracking     = false // only true when user is checked in
+let isTracking     = false
+let retryDelay     = 5_000   // exponential back-off for heartbeat failures
 
-// ── uiohook-napi (system-wide input monitoring) ───────────────────────────────
+// ── uiohook-napi — system-wide keyboard/mouse (counts only) ──────────────────
 let uioHook = null
 
 function initIOHook() {
   try {
-    const { UiohookKey, uIOhook } = require('uiohook-napi')
+    const { uIOhook } = require('uiohook-napi')
     uioHook = uIOhook
 
-    // Keydown: increment counter only — key value intentionally discarded
     uioHook.on('keydown', () => {
       if (!isTracking) return
-      activity.keyboard++
-      markActivity()
+      counts.keyboard++
+      onActivity()
     })
-
-    // Mouse move: increment counter only — coordinates intentionally discarded
     uioHook.on('mousemove', () => {
       if (!isTracking) return
-      activity.mouse++
-      markActivity()
+      counts.mouse++
+      onActivity()
     })
-
-    // Mouse click: count only
     uioHook.on('mousedown', () => {
       if (!isTracking) return
-      activity.click++
-      activity.mouse++
-      markActivity()
+      counts.click++
+      counts.mouse++
+      onActivity()
     })
-
-    // Scroll: count only
     uioHook.on('wheel', () => {
       if (!isTracking) return
-      activity.scroll++
-      markActivity()
+      counts.scroll++
+      onActivity()
     })
 
     uioHook.start()
-    console.log('[KiwiTrack Agent] uiohook-napi started — monitoring system-wide input')
+    console.log('[KiwiTrack] uiohook-napi started — system-wide input monitoring active')
   } catch (err) {
-    console.warn('[KiwiTrack Agent] uiohook-napi unavailable:', err.message)
-    console.warn('[KiwiTrack Agent] Activity monitoring will still report heartbeats but cannot detect system-wide input.')
-    // Agent still works — just won't count events
+    console.warn('[KiwiTrack] uiohook-napi failed to start:', err.message)
+    console.warn('[KiwiTrack] Heartbeats will still be sent but input events will not be counted')
   }
 }
 
-function markActivity() {
+function onActivity() {
   lastActivityAt = new Date()
   if (currentStatus === 'IDLE') {
     currentStatus = 'ACTIVE'
-    sendStatusToRenderer({ status: 'ACTIVE' })
+    console.log('[KiwiTrack] Status → ACTIVE (input detected)')
+    push({ status: 'ACTIVE' })
   }
 }
 
 function checkIdle() {
-  if (!isTracking) return
-  if (!lastActivityAt) return
-  const idle = Date.now() - lastActivityAt.getTime()
-  if (idle >= IDLE_THRESHOLD_MS && currentStatus === 'ACTIVE') {
+  if (!isTracking || !lastActivityAt) return
+  const idleMs = Date.now() - lastActivityAt.getTime()
+  if (idleMs >= IDLE_THRESHOLD_MS && currentStatus === 'ACTIVE') {
     currentStatus = 'IDLE'
-    sendStatusToRenderer({ status: 'IDLE' })
+    console.log('[KiwiTrack] Status → IDLE (no input for 5 minutes)')
+    push({ status: 'IDLE' })
   }
+}
+
+// ── Tracking start/stop ───────────────────────────────────────────────────────
+function startTracking(attendanceId) {
+  if (isTracking) {
+    console.log('[KiwiTrack] startTracking called but already tracking — ignored')
+    return
+  }
+
+  isTracking     = true
+  currentStatus  = 'ACTIVE'
+  lastActivityAt = new Date()
+  retryDelay     = 5_000
+
+  // Store attendanceId so heartbeat can use it
+  if (attendanceId) store.set('attendanceId', attendanceId)
+
+  // Clear any existing timer before creating a new one
+  clearInterval(heartbeatTimer)
+  heartbeatTimer = setInterval(() => {
+    checkIdle()
+    sendHeartbeat()
+  }, HEARTBEAT_MS)
+
+  updateTray()
+  console.log('[KiwiTrack] Tracking STARTED — attendanceId:', store.get('attendanceId'))
+
+  // Push state to renderer — window may or may not be ready,
+  // renderer will always call getStatus() on load to get authoritative state
+  push({ isTracking: true, status: 'ACTIVE' })
+}
+
+function stopTracking() {
+  if (!isTracking) return
+
+  isTracking = false
+  clearInterval(heartbeatTimer)
+  heartbeatTimer = null
+  counts.keyboard = 0; counts.mouse = 0; counts.click = 0; counts.scroll = 0
+
+  // NOTE: intentionally NOT deleting attendanceId from store here.
+  // pollAttendance will set it correctly on next check-in.
+  // Deleting it caused a bug where restart couldn't find the session.
+
+  updateTray()
+  console.log('[KiwiTrack] Tracking STOPPED')
+  push({ isTracking: false, status: 'OFFLINE' })
 }
 
 // ── Heartbeat ─────────────────────────────────────────────────────────────────
@@ -128,25 +163,21 @@ async function sendHeartbeat() {
 
   if (!token || !attendanceId || !isTracking) return
 
-  // Snapshot + reset counters atomically
-  const snapshot = { ...activity }
-  activity.keyboard = 0
-  activity.mouse    = 0
-  activity.click    = 0
-  activity.scroll   = 0
+  // Snapshot and reset counts atomically
+  const snap = { ...counts }
+  counts.keyboard = 0; counts.mouse = 0; counts.click = 0; counts.scroll = 0
 
-  // Compute active vs idle seconds for this interval
-  const intervalSecs  = HEARTBEAT_MS / 1000  // 60 seconds
-  const hasActivity   = (snapshot.keyboard + snapshot.mouse + snapshot.click + snapshot.scroll) > 0
+  const hasActivity   = (snap.keyboard + snap.mouse + snap.click + snap.scroll) > 0
+  const intervalSecs  = HEARTBEAT_MS / 1000
   const activeSeconds = hasActivity ? intervalSecs : 0
-  const idleSeconds   = hasActivity ? 0            : intervalSecs
+  const idleSeconds   = hasActivity ? 0 : intervalSecs
 
   const payload = {
     attendanceId,
-    keyboardEvents: snapshot.keyboard,
-    mouseEvents:    snapshot.mouse,
-    clickEvents:    snapshot.click,
-    scrollEvents:   snapshot.scroll,
+    keyboardEvents: snap.keyboard,
+    mouseEvents:    snap.mouse,
+    clickEvents:    snap.click,
+    scrollEvents:   snap.scroll,
     activeSeconds,
     idleSeconds,
     status:         currentStatus,
@@ -155,175 +186,178 @@ async function sendHeartbeat() {
 
   try {
     await axios.post(`${API_BASE}/activity/heartbeat`, payload, {
-      headers: { Authorization: `Bearer ${token}` },
-      timeout: 10000,
+      headers:  { Authorization: `Bearer ${token}` },
+      timeout:  12000,
     })
-    retryDelay = 5000  // reset back-off on success
-    sendStatusToRenderer({ agentConnected: true, lastHeartbeat: new Date().toISOString() })
+    retryDelay = 5_000
+    console.log(`[KiwiTrack] Heartbeat sent — status:${currentStatus} keys:${snap.keyboard} mouse:${snap.mouse}`)
+    push({ agentConnected: true, lastHeartbeat: new Date().toISOString() })
   } catch (err) {
     const code = err.response?.status
-    console.warn(`[KiwiTrack Agent] Heartbeat failed (${code ?? err.code}) — retry in ${retryDelay / 1000}s`)
+    console.warn(`[KiwiTrack] Heartbeat failed (${code ?? err.code})`)
 
-    // 401 / 403 means session ended or token invalid — stop tracking
     if (code === 401 || code === 403) {
+      // Token invalid — clear credentials and stop
+      console.warn('[KiwiTrack] Token invalid — clearing auth, stopping tracking')
+      store.delete('token')
       stopTracking()
-      sendStatusToRenderer({ status: 'OFFLINE', reason: 'Session ended — please log in again' })
+      stopPoll()
+      push({ isTracking: false, status: 'OFFLINE', reason: 'Session expired — please sign in again' })
       return
     }
 
-    sendStatusToRenderer({ agentConnected: false })
-
-    // Exponential back-off: 5 s → 10 → 20 → 40 … capped at 5 min
-    retryDelay = Math.min(retryDelay * 2, 5 * 60 * 1000)
+    // Transient network error — do NOT stop tracking, just note it
+    // Counts are already reset; lost interval is acceptable
+    console.warn(`[KiwiTrack] Transient heartbeat failure — will retry next interval (${retryDelay / 1000}s back-off reset)`)
+    retryDelay = Math.min(retryDelay * 2, 5 * 60_000)
+    push({ agentConnected: false })
   }
 }
 
-function startTracking(attendanceId) {
-  if (isTracking) return
-  isTracking     = true
-  currentStatus  = 'ACTIVE'
-  lastActivityAt = new Date()
-  if (attendanceId) store.set('attendanceId', attendanceId)
-
-  clearInterval(heartbeatTimer)
-  heartbeatTimer = setInterval(() => {
-    checkIdle()
-    sendHeartbeat()
-  }, HEARTBEAT_MS)
-
-  updateTray()
-  sendStatusToRenderer({ status: 'ACTIVE', isTracking: true })
-  console.log('[KiwiTrack Agent] Tracking started (attendanceId:', store.get('attendanceId'), ')')
-}
-
-function stopTracking() {
-  if (!isTracking) return
-  isTracking = false
-  clearInterval(heartbeatTimer)
-  heartbeatTimer = null
-  activity.keyboard = 0; activity.mouse = 0; activity.click = 0; activity.scroll = 0
-  store.delete('attendanceId')
-  updateTray()
-  sendStatusToRenderer({ status: 'OFFLINE', isTracking: false })
-  console.log('[KiwiTrack Agent] Tracking stopped')
-}
-
-// ── Auto attendance polling ───────────────────────────────────────────────────
-// Polls /attendance/today every 30s so the agent automatically:
-//   • Starts monitoring when employee checks in on the web app
-//   • Stops monitoring when employee checks out
-//   • Resumes the next day when employee checks in again
+// ── Attendance polling ────────────────────────────────────────────────────────
+// Single polling loop — only ever started ONCE from app.whenReady().
+// Renderer never creates its own polling loop.
 async function pollAttendance() {
   const token = store.get('token')
   if (!token) return
+
   try {
     const res = await axios.get(`${API_BASE}/attendance/today`, {
       headers: { Authorization: `Bearer ${token}` },
-      timeout: 8000,
+      timeout: 10000,
     })
-    const today      = res.data
-    const checkedIn  = today?.last_action === 'check_in' && today?.id
+
+    const today     = res.data
+    const checkedIn = today?.last_action === 'check_in' && !!today?.id
 
     if (checkedIn && !isTracking) {
-      console.log('[KiwiTrack Agent] Check-in detected — starting tracking automatically')
+      console.log('[KiwiTrack] Check-in detected → starting tracking (attendanceId:', today.id, ')')
+      store.set('attendanceId', today.id)
       startTracking(today.id)
     } else if (!checkedIn && isTracking) {
-      console.log('[KiwiTrack Agent] Check-out detected — stopping tracking automatically')
+      console.log('[KiwiTrack] Check-out detected → stopping tracking')
       stopTracking()
     } else if (checkedIn && isTracking) {
-      store.set('attendanceId', today.id) // keep in sync
+      // Already tracking correct session — just keep attendanceId in sync
+      store.set('attendanceId', today.id)
     }
   } catch (err) {
-    if (err.response?.status === 401) {
-      store.delete('token'); store.delete('attendanceId')
-      stopTracking(); stopAttendancePolling()
-      sendStatusToRenderer({ status: 'OFFLINE', reason: 'Session expired — please sign in again' })
+    const code = err.response?.status
+    if (code === 401) {
+      console.warn('[KiwiTrack] Poll: token expired — clearing auth')
+      store.delete('token')
+      stopTracking()
+      stopPoll()
+      push({ isTracking: false, status: 'OFFLINE', reason: 'Session expired — please sign in again' })
+    } else {
+      // Network hiccup — log and continue polling next interval
+      console.warn('[KiwiTrack] Poll failed (', code ?? err.code, ') — will retry next interval')
     }
   }
 }
 
-function startAttendancePolling() {
-  pollAttendance()  // check immediately on login
-  clearInterval(attendancePollTimer)
-  attendancePollTimer = setInterval(pollAttendance, ATTENDANCE_POLL_MS)
+function startPoll() {
+  // Guard: never create two polling loops
+  if (pollTimer) return
+  console.log('[KiwiTrack] Attendance polling started')
+  pollAttendance()  // immediate first check
+  pollTimer = setInterval(pollAttendance, POLL_MS)
 }
 
-function stopAttendancePolling() {
-  clearInterval(attendancePollTimer)
-  attendancePollTimer = null
+function stopPoll() {
+  clearInterval(pollTimer)
+  pollTimer = null
+  console.log('[KiwiTrack] Attendance polling stopped')
 }
-
-// ── IPC from renderer ─────────────────────────────────────────────────────────
-ipcMain.handle('get-stored', (_e, key)          => store.get(key))
-ipcMain.handle('set-stored', (_e, key, value)   => { store.set(key, value); return true })
-ipcMain.handle('clear-auth', () => {
-  store.delete('token')
-  store.delete('attendanceId')
-  store.delete('user')
-  stopTracking()
-  stopAttendancePolling()
-  return true
-})
-ipcMain.handle('start-tracking', (_e, { token, attendanceId, user }) => {
-  store.set('token', token)
-  store.set('attendanceId', attendanceId)
-  store.set('user', user)
-  startTracking(attendanceId)
-  return true
-})
-ipcMain.handle('start-polling', (_e, { token, user }) => {
-  if (token) store.set('token', token)
-  if (user)  store.set('user', user)
-  startAttendancePolling()
-  return true
-})
-ipcMain.handle('stop-tracking', () => {
-  stopTracking()
-  return true
-})
-ipcMain.handle('get-status', () => ({
-  isTracking,
-  status:        currentStatus,
-  lastActivityAt: lastActivityAt?.toISOString() ?? null,
-  activity:      { ...activity },
-  user:          store.get('user'),
-  attendanceId:  store.get('attendanceId'),
-}))
-ipcMain.handle('open-browser', (_e, url) => { shell.openExternal(url) })
 
 // ── Renderer communication ────────────────────────────────────────────────────
-function sendStatusToRenderer(data) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
+// push() sends a status update to the renderer IF the window is ready.
+// If the window isn't ready yet, the message is dropped — that's intentional
+// because the renderer calls getStatus() on load to get authoritative state.
+function push(data) {
+  if (mainWindow && !mainWindow.isDestroyed() && windowReady) {
     mainWindow.webContents.send('status-update', data)
   }
 }
 
+// ── IPC handlers ─────────────────────────────────────────────────────────────
+ipcMain.handle('get-stored', (_e, key) => store.get(key))
+ipcMain.handle('set-stored', (_e, key, val) => { store.set(key, val); return true })
+
+// get-status: renderer calls this on load to get authoritative current state
+ipcMain.handle('get-status', () => ({
+  isTracking,
+  status:        currentStatus,
+  lastActivityAt: lastActivityAt?.toISOString() ?? null,
+  user:          store.get('user'),
+  attendanceId:  store.get('attendanceId'),
+}))
+
+// login: renderer calls this after successful login
+ipcMain.handle('login', (_e, { token, user }) => {
+  store.set('token', token)
+  store.set('user', user)
+  console.log('[KiwiTrack] User authenticated:', user.name)
+  // Start polling if not already running
+  startPoll()
+  return true
+})
+
+// logout: clear everything
+ipcMain.handle('logout', () => {
+  store.delete('token')
+  store.delete('user')
+  store.delete('attendanceId')
+  stopTracking()
+  stopPoll()
+  console.log('[KiwiTrack] User logged out')
+  return true
+})
+
+// window-ready: renderer signals it has fully loaded — safe to push messages now
+ipcMain.handle('window-ready', () => {
+  windowReady = true
+  console.log('[KiwiTrack] Window ready — current state: isTracking=' + isTracking + ' pollTimer=' + !!pollTimer)
+
+  // If poll hasn't started yet (token validated but startPoll not called),
+  // start it now. This covers the race where token validation completes
+  // before or after the window loads.
+  if (!pollTimer && store.get('token')) {
+    console.log('[KiwiTrack] Window ready — starting poll (was not yet running)')
+    startPoll()
+  }
+
+  // Push current state immediately to renderer
+  push({ isTracking, status: currentStatus })
+  return true
+})
+
+ipcMain.handle('open-browser', (_e, url) => { shell.openExternal(url) })
+
 // ── Tray ──────────────────────────────────────────────────────────────────────
 function updateTray() {
   if (!tray) return
-  const label = isTracking ? '🟢 KiwiTrack — Active' : '🔴 KiwiTrack — Not tracking'
-  tray.setToolTip(label)
+  tray.setToolTip(isTracking ? '🟢 KiwiTrack — Monitoring active' : '⚫ KiwiTrack — Not monitoring')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'KiwiTrack Agent', enabled: false },
-    { type:  'separator' },
-    { label: isTracking ? '🟢 Tracking active' : '🔴 Not tracking', enabled: false },
-    { type:  'separator' },
-    { label: 'Open', click: () => { mainWindow?.show() } },
-    { type:  'separator' },
-    { label: 'Quit',  click: () => app.quit() },
+    { type: 'separator' },
+    { label: isTracking ? '🟢 Monitoring active' : '⚫ Not monitoring', enabled: false },
+    { type: 'separator' },
+    { label: 'Open', click: () => mainWindow?.show() },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
   ]))
 }
 
 // ── Window ────────────────────────────────────────────────────────────────────
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width:           400,
-    height:          580,
-    resizable:       false,
-    maximizable:     false,
-    fullscreenable:  false,
-    frame:           true,
-    title:           'KiwiTrack Agent',
+    width:          400,
+    height:         560,
+    resizable:      false,
+    maximizable:    false,
+    fullscreenable: false,
+    title:          'KiwiTrack Agent',
     webPreferences: {
       preload:          path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -333,7 +367,10 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, '..', 'public', 'index.html'))
 
-  // Keep in tray instead of quitting when closed
+  // Reset windowReady flag when window reloads
+  mainWindow.webContents.on('did-start-loading', () => { windowReady = false })
+
+  // Minimize to tray instead of closing
   mainWindow.on('close', (e) => {
     e.preventDefault()
     mainWindow.hide()
@@ -342,43 +379,48 @@ function createWindow() {
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(() => {
-  // Single instance lock
+  // Single instance — second instance just focuses the window
   if (!app.requestSingleInstanceLock()) {
+    console.log('[KiwiTrack] Another instance is already running — exiting')
     app.quit()
     return
   }
 
-  // Tray icon (create a simple 16×16 coloured icon programmatically)
-  const iconData = nativeImage.createEmpty()
-  tray = new Tray(iconData)
+  tray = new Tray(nativeImage.createEmpty())
   updateTray()
   tray.on('double-click', () => mainWindow?.show())
 
   createWindow()
   initIOHook()
 
-  // Resume tracking if was tracking before restart
-  const savedToken        = store.get('token')
-  const savedAttendanceId = store.get('attendanceId')
+  // Start polling if a valid token is stored from a previous session
+  const savedToken = store.get('token')
   if (savedToken) {
-    // Validate token is still good, then start attendance polling
+    console.log('[KiwiTrack] Saved token found — validating with /auth/me')
     axios.get(`${API_BASE}/auth/me`, {
       headers: { Authorization: `Bearer ${savedToken}` },
-      timeout: 8000,
+      timeout: 10000,
     })
-    .then(() => startAttendancePolling())   // polling will auto-start tracking if checked in
-    .catch(() => {
+    .then(res => {
+      console.log('[KiwiTrack] Token valid — user:', res.data.name, '— starting poll')
+      store.set('user', res.data)
+      startPoll()
+    })
+    .catch(err => {
+      console.warn('[KiwiTrack] Saved token invalid (' + (err.response?.status ?? err.code) + ') — clearing')
       store.delete('token')
       store.delete('attendanceId')
     })
+  } else {
+    console.log('[KiwiTrack] No saved token — waiting for login')
   }
 })
 
-app.on('second-instance', () => { mainWindow?.show() })
+app.on('second-instance', () => mainWindow?.show())
 
 app.on('before-quit', () => {
   if (uioHook) { try { uioHook.stop() } catch {} }
 })
 
-// Prevent default quit behaviour — let tray manage lifecycle
-app.on('window-all-closed', (e) => { e.preventDefault?.() })
+// Keep alive in tray
+app.on('window-all-closed', (e) => { if (e?.preventDefault) e.preventDefault() })
