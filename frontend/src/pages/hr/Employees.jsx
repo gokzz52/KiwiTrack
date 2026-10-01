@@ -7,8 +7,20 @@ import { useAuth } from '../../context/AuthContext'
 
 const EMPTY_FORM = {
   name: '', email: '', password: '', employee_id: '',
-  department: '', designation: '', phone: '', join_date: '',
+  designation: '', phone: '', join_date: '',
   basic: '', hra: '', allowances: '', deductions: '', pf: '',
+}
+
+// Compute the next sequential Employee ID from existing list.
+// Finds the highest numeric suffix among IDs matching /^EMP\d+$/i
+// and returns EMP{N+1} zero-padded to at least 3 digits.
+function nextEmployeeId(employees) {
+  let max = 0
+  for (const emp of employees) {
+    const m = (emp.employee_id || '').match(/^EMP(\d+)$/i)
+    if (m) max = Math.max(max, parseInt(m[1], 10))
+  }
+  return `EMP${String(max + 1).padStart(3, '0')}`
 }
 
 const EMPTY_HR_FORM = {
@@ -395,13 +407,17 @@ export default function HREmployees() {
     api.get('/settings/hr/designations').then(r => setDesignations(r.data)).catch(() => {})
   }, [])
 
-  const openAdd = () => { setForm(EMPTY_FORM); setSelected(null); setModal('add') }
+  const openAdd = () => {
+    setForm({ ...EMPTY_FORM, employee_id: nextEmployeeId(employees) })
+    setSelected(null)
+    setModal('add')
+  }
 
   const openEdit = (emp) => {
     setSelected(emp)
     setForm({
       name: emp.name||'', email: emp.email||'', password: '',
-      employee_id: emp.employee_id||'', department: emp.department||'',
+      employee_id: emp.employee_id||'',
       designation: emp.designation||'', phone: emp.phone||'', join_date: emp.join_date||'',
       basic: emp.basic??'', hra: emp.hra??'', allowances: emp.allowances??'',
       deductions: emp.deductions??'', pf: emp.pf??'',
@@ -453,7 +469,6 @@ export default function HREmployees() {
       const q = search.toLowerCase()
       return e.name.toLowerCase().includes(q) ||
         (e.employee_id||'').toLowerCase().includes(q) ||
-        (e.department||'').toLowerCase().includes(q) ||
         (e.designation||'').toLowerCase().includes(q)
     })
     .sort((a, b) => (a.employee_id || '').localeCompare(b.employee_id || '', undefined, { numeric: true, sensitivity: 'base' }))
@@ -537,7 +552,7 @@ export default function HREmployees() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Employee</th><th>ID</th><th>Department</th><th>Designation</th>
+                  <th>Employee</th><th>ID</th><th>Designation</th>
                   <th>Joined</th><th>Net Pay</th><th>Status</th><th>Actions</th>
                 </tr>
               </thead>
@@ -559,7 +574,6 @@ export default function HREmployees() {
                     <td className="font-mono text-xs" style={{ color: 'var(--text-secondary)' }}>
                       {emp.employee_id || '–'}
                     </td>
-                    <td style={{ color: 'var(--text-secondary)' }}>{emp.department  || '–'}</td>
                     <td style={{ color: 'var(--text-secondary)' }}>{emp.designation || '–'}</td>
                     <td className="text-xs" style={{ color: 'var(--text-muted)' }}>
                       {emp.join_date
@@ -651,16 +665,6 @@ export default function HREmployees() {
             <p className="text-xs font-bold uppercase tracking-widest mb-3"
               style={{ color: 'var(--text-muted)' }}>Work Info</p>
             <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="label">Department</label>
-                <select className="input" {...f('department')}>
-                  <option value="">— Select department —</option>
-                  {departments.map(d => <option key={d} value={d}>{d}</option>)}
-                  {form.department && !departments.includes(form.department) && (
-                    <option value={form.department}>{form.department}</option>
-                  )}
-                </select>
-              </div>
               <div>
                 <label className="label">Designation</label>
                 <select className="input" {...f('designation')}>
