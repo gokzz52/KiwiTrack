@@ -142,6 +142,7 @@ export default function HRLayout() {
           style={{ background: 'rgba(255,255,255,0.05)' }}>
           {user?.profile_photo_url ? (
             <img src={user.profile_photo_url} alt={user.name}
+              referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-full flex-shrink-0 object-cover"
               onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='flex' }} />
           ) : null}

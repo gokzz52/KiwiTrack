@@ -83,7 +83,7 @@ function TabProfile() {
     setSaving(true)
     try {
       const res = await api.put('/settings/employee/profile', form)
-      updateUser({ phone: res.data.user.phone })
+      updateUser(res.data.user)
       toast.success('Profile saved')
     } catch (err) {
       toast.error(err.response?.data?.message || 'Save failed')

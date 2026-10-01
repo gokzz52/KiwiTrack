@@ -119,6 +119,7 @@ export default function EmployeeLayout() {
           style={{ background: 'rgba(255,255,255,0.05)' }}>
           {user?.profile_photo_url ? (
             <img src={user.profile_photo_url} alt={user.name}
+              referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-full flex-shrink-0 object-cover"
               onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='flex' }} />
           ) : null}
@@ -128,7 +129,9 @@ export default function EmployeeLayout() {
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-white text-sm font-medium truncate leading-tight">{user?.name}</p>
-            <p className="text-xs truncate mt-0.5" style={{ color: '#5B6B8A' }}>{user?.designation || 'Employee'}</p>
+            <p className="text-xs truncate mt-0.5" style={{ color: '#5B6B8A' }}>
+              {user?.designation || (user?.role === 'hr' ? 'HR' : user?.role === 'admin' ? 'Admin' : 'Employee')}
+            </p>
           </div>
         </div>
 
