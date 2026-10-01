@@ -283,6 +283,27 @@ router.get('/hr/live', auth, requireHR, async (req, res) => {
         }
       }
 
+      // ── Cap active/idle seconds to live session duration ─────────────────
+      // The offline-recovery buffer in the desktop agent can replay multiple
+      // accumulated heartbeats in a single send, causing active_seconds in the
+      // DB to exceed the actual session duration. Cap both values so they
+      // never exceed the total live session time (in seconds), which is the
+      // true upper bound for any activity measurement.
+      const liveSessionSecs = liveWorkingMins * 60
+      const rawActiveSeconds = act?.active_seconds ?? 0
+      const rawIdleSeconds   = act?.idle_seconds   ?? 0
+      const totalRaw = rawActiveSeconds + rawIdleSeconds
+      // Scale down proportionally if total exceeds session; otherwise keep as-is
+      let cappedActiveSeconds, cappedIdleSeconds
+      if (totalRaw > 0 && liveSessionSecs > 0 && totalRaw > liveSessionSecs) {
+        const scale = liveSessionSecs / totalRaw
+        cappedActiveSeconds = Math.round(rawActiveSeconds * scale)
+        cappedIdleSeconds   = liveSessionSecs - cappedActiveSeconds
+      } else {
+        cappedActiveSeconds = rawActiveSeconds
+        cappedIdleSeconds   = rawIdleSeconds
+      }
+
       return {
         userId:             emp.id,
         name:               emp.name,
@@ -296,8 +317,8 @@ router.get('/hr/live', auth, requireHR, async (req, res) => {
         // Activity
         agentStatus:        agentConnected ? 'Connected' : 'Disconnected',
         status,
-        activeSeconds:      act?.active_seconds      ?? 0,
-        idleSeconds:        act?.idle_seconds        ?? 0,
+        activeSeconds:      cappedActiveSeconds,
+        idleSeconds:        cappedIdleSeconds,
         keyboardEvents:     act?.keyboard_event_count ?? 0,
         mouseEvents:        act?.mouse_event_count    ?? 0,
         clickEvents:        act?.click_event_count    ?? 0,
