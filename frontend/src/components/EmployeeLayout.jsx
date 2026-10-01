@@ -6,6 +6,33 @@ import { useNotifications } from '../context/NotificationContext'
 import ThemeToggle from './ThemeToggle'
 import toast from 'react-hot-toast'
 
+// Renders the user's Google/uploaded profile photo with a letter-avatar fallback.
+// Uses React state so a failed image load correctly falls back without
+// fighting React's re-render cycle (DOM-mutation-based onError gets overwritten
+// on re-render when profile_photo_url is still truthy in state).
+function UserAvatar({ user, size = 8 }) {
+  const [imgError, setImgError] = useState(false)
+  const showImg = user?.profile_photo_url && !imgError
+  const cls = `w-${size} h-${size} rounded-full flex-shrink-0`
+  if (showImg) {
+    return (
+      <img
+        src={user.profile_photo_url}
+        alt={user.name}
+        referrerPolicy="no-referrer"
+        className={`${cls} object-cover`}
+        onError={() => setImgError(true)}
+      />
+    )
+  }
+  return (
+    <div className={`${cls} flex items-center justify-center text-sm font-bold`}
+      style={{ background: 'rgba(245,197,24,0.2)', color: '#F5C518' }}>
+      {user?.name?.[0]?.toUpperCase()}
+    </div>
+  )
+}
+
 const navItems = [
   {
     to: '/employee/dashboard', label: 'Dashboard',
@@ -117,16 +144,7 @@ export default function EmployeeLayout() {
         {/* User card */}
         <div className="flex items-center gap-3 px-3 py-3 rounded-xl"
           style={{ background: 'rgba(255,255,255,0.05)' }}>
-          {user?.profile_photo_url ? (
-            <img src={user.profile_photo_url} alt={user.name}
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-full flex-shrink-0 object-cover"
-              onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='flex' }} />
-          ) : null}
-          <div className="w-8 h-8 rounded-full flex-shrink-0 items-center justify-center text-sm font-bold"
-            style={{ background: 'rgba(245,197,24,0.2)', color: '#F5C518', display: user?.profile_photo_url ? 'none' : 'flex' }}>
-            {user?.name?.[0]?.toUpperCase()}
-          </div>
+          <UserAvatar user={user} size={8} />
           <div className="min-w-0 flex-1">
             <p className="text-white text-sm font-medium truncate leading-tight">{user?.name}</p>
             <p className="text-xs truncate mt-0.5" style={{ color: '#5B6B8A' }}>

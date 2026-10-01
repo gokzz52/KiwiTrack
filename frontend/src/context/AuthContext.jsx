@@ -112,6 +112,7 @@ export function AuthProvider({ children }) {
 
   // Called by GoogleCallback after OAuth redirect — stores user same as login()
   const setGoogleAuth = useCallback((googleUser) => {
+    localStorage.setItem('user', JSON.stringify(googleUser))
     setUser(googleUser)
   }, [])
 
