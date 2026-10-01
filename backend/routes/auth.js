@@ -88,7 +88,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Incorrect password. Please try again.', code: 'WRONG_PASSWORD' })
 
     const token = jwt.sign(
-      { id: user.id, role: user.role, email: user.email },
+      { id: user.id, role: user.role, email: user.email, name: user.name },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '8h' }
     )
@@ -303,7 +303,7 @@ router.get('/google/callback',
 
     // Generate the same JWT as the existing email/password login
     const token = jwt.sign(
-      { id: user.id, role: user.role, email: user.email },
+      { id: user.id, role: user.role, email: user.email, name: user.name },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '8h' }
     )
