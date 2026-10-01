@@ -494,19 +494,19 @@ export default function Login() {
   const [form,    setForm]    = useState({ email: '', password: '' })
   const [loading, setLoading] = useState(false)
   const [showPw,  setShowPw]  = useState(false)
-  const [errorMsg, setErrorMsgState] = useState(
-    () => sessionStorage.getItem('login_error') || ''
-  )
+  const [errorMsg, setErrorMsgState] = useState('')
+
+  // Clear any stale error from a previous session on mount
+  useEffect(() => {
+    sessionStorage.removeItem('login_error')
+  }, [])
 
   const setErrorMsg = (msg) => {
-    if (msg) sessionStorage.setItem('login_error', msg)
-    else     sessionStorage.removeItem('login_error')
     setErrorMsgState(msg)
   }
 
   useEffect(() => {
     if (!authLoading && user) {
-      sessionStorage.removeItem('login_error')
       navigate(user.role === 'employee' ? '/employee/dashboard' : '/hr/dashboard', { replace: true })
     }
   }, [user, authLoading, navigate])
@@ -520,7 +520,6 @@ export default function Login() {
     setLoading(true); setErrorMsg('')
     try {
       const u = await login(form.email.trim(), form.password)
-      sessionStorage.removeItem('login_error')
       navigate(u.role === 'employee' ? '/employee/dashboard' : '/hr/dashboard', { replace: true })
     } catch (err) {
       const msg = err.response?.data?.message || "Email or password doesn't match. Please check your credentials."
