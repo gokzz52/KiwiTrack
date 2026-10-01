@@ -410,10 +410,16 @@ router.get('/attendance/:userId/:year/:month', auth, requireHR, async (req, res)
   }
 })
 
+// ── IST date helper (Railway runs UTC; all attendance dates are stored in IST) ─
+function todayIST() {
+  const ist = new Date(Date.now() + 330 * 60 * 1000)
+  return ist.toISOString().split('T')[0]
+}
+
 // GET /api/hr/dashboard
 router.get('/dashboard', auth, requireHR, async (req, res) => {
   try {
-    const today       = new Date().toISOString().split('T')[0]
+    const today       = todayIST()
     const totalEmp    = await db.getAsync(`SELECT COUNT(*) as c FROM users WHERE role='employee' AND status='active'`)
     const presentToday= await db.getAsync(
       `SELECT COUNT(*) as c FROM attendance WHERE date=? AND status IN ('present','late')`, [today]

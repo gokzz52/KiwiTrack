@@ -194,12 +194,20 @@ router.get('/hr/live', auth, requireHR, async (req, res) => {
   try {
     const { date } = nowIST()
 
-    // Get all employees who have checked in today
+    // Get all employees who have checked in today, plus the timestamp of their
+    // most recent check_in log (needed for accurate live session duration when
+    // the employee has had multiple check-in/check-out cycles today).
     const employees = await db.allAsync(
       `SELECT u.id, u.name, u.employee_id, u.department,
               a.id AS attendance_id,
               a.first_check_in, a.last_check_out, a.status AS attendance_status,
-              a.total_working_minutes
+              a.total_working_minutes,
+              (SELECT al.timestamp
+               FROM attendance_logs al
+               WHERE al.attendance_id = a.id AND al.action = 'check_in'
+               ORDER BY al.timestamp DESC, al.id DESC
+               LIMIT 1
+              ) AS last_check_in_ts
        FROM users u
        JOIN attendance a ON a.user_id = u.id AND a.date = $1
        WHERE u.role = 'employee' AND u.status = 'active'
@@ -224,13 +232,56 @@ router.get('/hr/live', auth, requireHR, async (req, res) => {
     const activityMap = {}
     for (const r of activityRows) activityMap[r.user_id] = r
 
-    const now = Date.now()
+    // ── IST "minutes since midnight" for the current moment ──────────────────
+    // Used to compute the live elapsed minutes of any open check-in session.
+    // Mirrors the same calculation used by the employee dashboard live ticker.
+    const { ist: istNow } = nowIST()
+    const nowISTMins = istNow.getUTCHours() * 60 + istNow.getUTCMinutes()
+
+    // Convert a timestamp (HH:MM, HH:MM:SS, or full ISO UTC string) to IST
+    // minutes since midnight.  Returns null if absent or unparseable.
+    // Handles both plain time strings (already IST) and ISO timestamps (UTC).
+    function tsToISTMins(ts) {
+      if (!ts) return null
+      if (ts.includes('T') || ts.includes('Z')) {
+        // Full ISO UTC timestamp — convert to IST
+        const d = new Date(ts)
+        if (isNaN(d.getTime())) return null
+        return (d.getUTCHours() * 60 + d.getUTCMinutes() + 330) % (24 * 60)
+      }
+      // Plain HH:MM or HH:MM:SS string already stored in IST
+      const parts = ts.split(':').map(Number)
+      if (parts.length < 2 || isNaN(parts[0]) || isNaN(parts[1])) return null
+      return parts[0] * 60 + parts[1]
+    }
+
     const result = employees.map(emp => {
       const act = activityMap[emp.id]
       const agentConnected = act ? secondsSince(act.last_heartbeat_at) < 180 : false
       const status = act
         ? (agentConnected ? act.status : 'OFFLINE')
         : 'OFFLINE'
+
+      // ── Live session duration ─────────────────────────────────────────────
+      // attendance.total_working_minutes only includes COMPLETED sessions
+      // (check_in → check_out pairs).  If the employee is currently checked in
+      // (no last_check_out for today), we add the elapsed minutes of the open
+      // session so the HR SESSION column shows real-time worked time, exactly
+      // as the employee dashboard does with its own live ticker.
+      //
+      // We use last_check_in_ts (the most recent check_in log entry) rather
+      // than first_check_in so that multi-session days (check-in → check-out
+      // → check-in again) are computed correctly from the start of the current
+      // open session, not the start of the first session of the day.
+      const base = emp.total_working_minutes || 0
+      let liveWorkingMins = base
+      if (!emp.last_check_out && emp.last_check_in_ts) {
+        const checkInMins = tsToISTMins(emp.last_check_in_ts)
+        if (checkInMins !== null) {
+          const elapsed = Math.max(0, nowISTMins - checkInMins)
+          liveWorkingMins = base + elapsed
+        }
+      }
 
       return {
         userId:             emp.id,
@@ -241,7 +292,7 @@ router.get('/hr/live', auth, requireHR, async (req, res) => {
         checkIn:            emp.first_check_in,
         checkOut:           emp.last_check_out,
         attendanceStatus:   emp.attendance_status,
-        totalWorkingMins:   emp.total_working_minutes,
+        totalWorkingMins:   liveWorkingMins,
         // Activity
         agentStatus:        agentConnected ? 'Connected' : 'Disconnected',
         status,
